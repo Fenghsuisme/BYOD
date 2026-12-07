@@ -2,13 +2,12 @@
 #
 # 下載資料庫模式所需的前端函式庫，佈署到 App/Assets/webapp/dbtools（本地載入，不外連）：
 #   - mammoth.js：把題目 .docx 轉成可編輯的 HTML
-#   - sql.js    ：SQLite 編譯成 WebAssembly，資料庫只存在記憶體（不寫入硬碟、零殘留）
+# （MySQL 本體由 Scripts/fetch-mysql.sh 另外打包）
 # 用法： ./Scripts/fetch-dbtools.sh
 #
 set -euo pipefail
 
 MAMMOTH_VERSION="1.8.0"
-SQLJS_VERSION="1.10.3"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
@@ -30,17 +29,13 @@ fetch() {
     fi
 }
 
-echo "下載 mammoth $MAMMOTH_VERSION / sql.js $SQLJS_VERSION ..."
+echo "下載 mammoth $MAMMOTH_VERSION ..."
 fetch "https://registry.npmjs.org/mammoth/-/mammoth-$MAMMOTH_VERSION.tgz" "$TMP/mammoth.tgz"
-fetch "https://registry.npmjs.org/sql.js/-/sql.js-$SQLJS_VERSION.tgz" "$TMP/sqljs.tgz"
 
-mkdir -p "$TMP/mammoth" "$TMP/sqljs"
+mkdir -p "$TMP/mammoth"
 tar -xzf "$TMP/mammoth.tgz" -C "$TMP/mammoth"
-tar -xzf "$TMP/sqljs.tgz" -C "$TMP/sqljs"
 
-for f in "$TMP/mammoth/package/mammoth.browser.min.js" \
-         "$TMP/sqljs/package/dist/sql-wasm.js" \
-         "$TMP/sqljs/package/dist/sql-wasm.wasm"; do
+for f in "$TMP/mammoth/package/mammoth.browser.min.js"; do
     if [[ ! -f "$f" ]]; then
         echo "找不到 $(basename "$f")，套件結構可能已變更。" >&2
         exit 1
@@ -48,8 +43,6 @@ for f in "$TMP/mammoth/package/mammoth.browser.min.js" \
 done
 
 mkdir -p "$TARGET"
-cp "$TMP/mammoth/package/mammoth.browser.min.js" \
-   "$TMP/sqljs/package/dist/sql-wasm.js" \
-   "$TMP/sqljs/package/dist/sql-wasm.wasm" "$TARGET/"
+cp "$TMP/mammoth/package/mammoth.browser.min.js" "$TARGET/"
 
 echo "完成。已就位：$TARGET"

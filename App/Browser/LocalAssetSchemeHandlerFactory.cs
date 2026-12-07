@@ -29,7 +29,7 @@ public sealed class LocalAssetSchemeHandlerFactory : CefSchemeHandlerFactory
     public static string SqlConsoleUrl => $"{Scheme}://{Host}/sql.html";
 
     /// <summary>
-    /// 由 C# 下載的暫存題目檔：虛擬檔名（exam.pdf / exam.docx / exam.db）→ 暫存路徑。
+    /// 由 C# 下載的暫存題目檔：虛擬檔名（exam.pdf / exam.docx；exam.sql 只登記以便結束時刪除，不提供給頁面）→ 暫存路徑。
     /// 尚未下載完成時回 404，頁面會重試。
     /// </summary>
     private static readonly ConcurrentDictionary<string, string> CachedFiles = new();
@@ -65,7 +65,7 @@ public sealed class LocalAssetSchemeHandlerFactory : CefSchemeHandlerFactory
         }
 
         // 題目檔：從快取路徑（C# 下載的暫存檔）提供
-        if (relative is "exam.pdf" or "exam.docx" or "exam.db")
+        if (relative is "exam.pdf" or "exam.docx")
         {
             if (CachedFiles.TryGetValue(relative, out var cached) && File.Exists(cached))
             {

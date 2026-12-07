@@ -38,6 +38,7 @@
     <PackageReference Include="CefGlue.Avalonia" Version="120.6099.211" Condition="'$(ByodCefX64)' == 'true'" />
     <PackageReference Include="CefGlue.Avalonia.ARM64" Version="120.6099.211" Condition="'$(ByodCefX64)' != 'true'" />
     <PackageReference Include="HtmlToOpenXml.dll" Version="3.2.8" />
+    <PackageReference Include="MySqlConnector" Version="2.6.2" />
   </ItemGroup>
 
   <ItemGroup>

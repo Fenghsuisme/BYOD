@@ -48,7 +48,7 @@ echo "==> (2/6) 還原快速鍵鎖定、清除考試紀錄、暫存與 Chrome �
 # 母碟測試時若異常結束，快速鍵會停在鎖定狀態；不還原的話每台複製機都會帶著
 ./Scripts/desktop-lock.sh unlock || true
 rm -rf dist/logs dist/exams logs exams
-rm -rf "${TMPDIR:-/tmp}"/ByodKiosk_* "${TMPDIR:-/tmp}"/byod_exam_* "${TMPDIR:-/tmp}"/byod_run_* 2>/dev/null || true
+rm -rf "${TMPDIR:-/tmp}"/ByodKiosk_* "${TMPDIR:-/tmp}"/byod_exam_* "${TMPDIR:-/tmp}"/byod_run_* "${TMPDIR:-/tmp}"/byod_mysql_* 2>/dev/null || true
 DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 rm -rf "$DESKTOP_DIR"/OOP\&DS_* 2>/dev/null || true
 rm -f "$HOME/.bash_history"

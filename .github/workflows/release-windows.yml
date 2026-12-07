@@ -49,6 +49,15 @@ jobs:
           cp Scripts/windows/*.cmd publish/
           cp pdf-id.txt db-id.txt publish/
 
+      - name: 附上 MySQL 8.0（資料庫模式）與 VC++ 執行期
+        run: |
+          ./Scripts/fetch-mysql.sh win publish
+          # mysqld.exe 需要 VC++ 2015-2022 執行期：放在旁邊（app-local），考試機不用安裝
+          for f in msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do
+            cp "/c/Windows/System32/$f" publish/mysql/bin/
+          done
+          ls publish/mysql/bin
+
       - name: Trim
         run: |
           # CEF 介面語系只留英文與繁中；除錯符號檔用不到
@@ -65,6 +74,20 @@ jobs:
           publish/w64devkit/bin/gcc.exe -O2 -std=c11 -static t.c -o tc.exe -lm
           test "$(./tc.exe)" = 4
           echo "::notice::內附 g++ / gcc 可編譯執行（$(publish/w64devkit/bin/g++.exe --version | head -n1)）"
+
+      - name: 實測：MySQL 自我測試
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'publish'
+          $p = Start-Process -FilePath (Join-Path $dir 'ByodKioskBrowser.exe') -ArgumentList '--mysql-selftest' `
+            -WorkingDirectory $dir -PassThru -Wait -RedirectStandardOutput mysql-out.txt -RedirectStandardError mysql-err.txt
+          Get-Content mysql-out.txt | Where-Object { $_ -notmatch '^\[mysqld\]' }
+          Get-Content mysql-out.txt | Where-Object { $_ -match '^(OK|FAIL|PASS|FAILED)' } | ForEach-Object { Write-Output "::notice::$_" }
+          $left = @(Get-ChildItem $env:TEMP -Directory -Filter 'byod_mysql_*' -ErrorAction SilentlyContinue).Count
+          Write-Output "::notice::殘留 byod_mysql_* 資料夾：$left"
+          Remove-Item -Recurse -Force publish\logs -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { Write-Output "::error::MySQL 自我測試失敗（代碼 $($p.ExitCode)）"; exit 1 }
+          if ($left -gt 0) { Write-Output '::error::MySQL 資料目錄沒有清乾淨'; exit 1 }
 
       - name: 實測：啟動考試程式 30 秒
         shell: pwsh

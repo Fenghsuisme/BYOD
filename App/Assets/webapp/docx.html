@@ -16,6 +16,7 @@
             padding: 3px 8px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 28px; }
         #bar button:hover { background: #4a4d52; }
         #bar button:disabled { opacity: .4; cursor: default; }
+        #bar button.save { background: #0e639c; border-color: #1177bb; font-weight: 600; }
         #bar .sep { width: 1px; height: 20px; background: #555; margin: 0 4px; }
         #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; }
         #scroller { flex: 1 1 auto; overflow: auto; padding: 16px 0 40px; }
@@ -34,6 +35,8 @@
 </head>
 <body>
     <div id="bar">
+        <button id="save" class="save" title="存檔至桌面（Ctrl+S）">💾 存檔</button>
+        <span class="sep"></span>
         <button data-cmd="undo" title="復原（Ctrl+Z）">↶</button>
         <button data-cmd="redo" title="重做（Ctrl+Y）">↷</button>
         <span class="sep"></span>
@@ -90,6 +93,7 @@
             }).then(function (result) {
                 doc.innerHTML = result.value || "<p><br></p>";
                 doc.querySelectorAll("img").forEach(function (img) { img.removeAttribute("alt"); });
+                freezeNumbering(doc);
                 doc.setAttribute("contenteditable", "true");
                 loaded = true;
                 setStatus("題目已載入，可直接作答");
@@ -103,6 +107,62 @@
             });
         }
         load();
+
+        // ── 題號固定成文字 ──
+        // Word 的自動編號轉成 HTML 後是 <ol>：被表格隔開的同一份清單會從 1 重新編號，
+        // 學生在題目後按 Enter 作答也會多出題號、後面的題號全部跳號。
+        // 載入時把題號改成固定文字「1. 」：中間只隔表格 / 空段落的清單接續編號，隔著一般文字則重新從 1 開始。
+        function isBlank(el) {
+            return el.tagName === "P" && !el.textContent.trim() && !el.querySelector("img");
+        }
+        function freezeList(list, start, depth) {
+            var n = start;
+            Array.prototype.slice.call(list.children).forEach(function (li) {
+                if (li.tagName !== "LI") { return; }
+                // 巢狀清單：(1) (2) …，放在題目段落之後
+                var nested = Array.prototype.slice.call(li.querySelectorAll(":scope > ol, :scope > ul"));
+                nested.forEach(function (sub) { li.removeChild(sub); });
+                var p = document.createElement("p");
+                var label = list.tagName === "OL" ? (depth ? "(" + n + ") " : n + ". ") : "• ";
+                if (depth) { p.style.marginLeft = (depth * 24) + "px"; }
+                p.appendChild(document.createTextNode(label));
+                while (li.firstChild) {
+                    var c = li.firstChild;
+                    // <li><p>…</p></li>：把段落內容攤平到同一段
+                    if (c.nodeType === 1 && c.tagName === "P") {
+                        while (c.firstChild) { p.appendChild(c.firstChild); }
+                        li.removeChild(c);
+                    } else {
+                        p.appendChild(c);
+                    }
+                }
+                list.parentNode.insertBefore(p, list);
+                nested.forEach(function (sub) {
+                    var holder = document.createElement("div");
+                    list.parentNode.insertBefore(holder, list);
+                    holder.appendChild(sub);
+                    freezeList(sub, 1, depth + 1);
+                    while (holder.firstChild) { list.parentNode.insertBefore(holder.firstChild, holder); }
+                    holder.parentNode.removeChild(holder);
+                });
+                n++;
+            });
+            list.parentNode.removeChild(list);
+            return n;
+        }
+        function freezeNumbering(root) {
+            var next = 1, continuing = false;
+            Array.prototype.slice.call(root.children).forEach(function (el) {
+                if (el.tagName === "OL") {
+                    next = freezeList(el, continuing ? next : 1, 0);
+                    continuing = true;
+                } else if (el.tagName === "UL") {
+                    freezeList(el, 1, 0);
+                } else if (el.tagName !== "TABLE" && !isBlank(el)) {
+                    continuing = false;   // 中間有一般文字 → 下一份清單重新編號
+                }
+            });
+        }
 
         // ── 工具列 ──
         // mousedown 時取消預設，避免按鈕搶走文件裡的選取範圍
@@ -285,6 +345,35 @@
             timer = setTimeout(pushChange, 4000);
         }
         doc.addEventListener("input", pushChangeSoon);
+
+        // ── 手動存檔：轉成 .docx 存到桌面（與結束時相同的位置與檔名），存完留在畫面上繼續作答 ──
+        var saveBtn = document.getElementById("save");
+        var saving = false;
+        function save() {
+            if (!loaded) { setStatus("題目尚未載入，無法存檔"); return; }
+            if (saving) { return; }
+            var b = bridge();
+            if (!b || !b.saveDoc) { setStatus("存檔功能無法使用，請通知監考人員"); return; }
+            saving = true;
+            saveBtn.disabled = true;
+            setStatus("存檔中…");
+            try { b.saveDoc(exportHtml()); } catch (e) { saving = false; saveBtn.disabled = false; setStatus("存檔失敗"); }
+        }
+        saveBtn.addEventListener("click", save);
+        document.addEventListener("keydown", function (e) {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "s" || e.key === "S")) {
+                e.preventDefault();
+                save();
+            }
+        }, true);
+        // C# 存完回報結果
+        window.__saveResult = function (ok, msg) {
+            saving = false;
+            saveBtn.disabled = false;
+            setStatus(msg);
+            statusEl.style.color = ok ? "#89d185" : "#f48771";
+            setTimeout(function () { statusEl.style.color = ""; }, 4000);
+        };
 
         window.__submitDoc = function () {
             try { var b = bridge(); if (b && b.submitDoc) { b.submitDoc(loaded ? exportHtml() : ""); } } catch (e) { }

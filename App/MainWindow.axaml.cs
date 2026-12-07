@@ -98,7 +98,6 @@ public partial class MainWindow : Window
     private volatile string _latestDocHtml = string.Empty;
     private TaskCompletionSource<string>? _docWaiter;
     private volatile string? _docOriginalName;
-    private int _dbDownloading;
     private readonly object _sqlHistoryLock = new();
     private readonly object _autosaveLock = new();
     private bool _ending;
@@ -317,7 +316,7 @@ public partial class MainWindow : Window
             Console.WriteLine("[BYOD] 步驟2：資料庫模式，載入 Word 題目編輯頁…");
             _judgeBrowser.Address = LocalAssetSchemeHandlerFactory.DocEditorUrl;
             JudgeHost.Child = _judgeBrowser;
-            StartDatabaseExamDownload();
+            StartDatabaseExam();
         }
         else if (_mode == ExamMode.Pdf)
         {

@@ -2,10 +2,9 @@
 <html lang="zh-Hant">
 <head>
     <meta charset="utf-8" />
-    <!-- sql.js 是 WebAssembly：需要 'unsafe-eval'（CEF 120 的 wasm 編譯權限）-->
     <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';" />
-    <title>SQL 執行區</title>
+          content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';" />
+    <title>MySQL 執行區</title>
     <style>
         :root { --mono: Consolas, "DejaVu Sans Mono", "Noto Sans Mono CJK TC", "Microsoft JhengHei", monospace; }
         html, body { height: 100%; margin: 0; }
@@ -21,6 +20,7 @@
         #bar button:disabled { opacity: .4; cursor: default; }
         #confirm { display: none; align-items: center; gap: 6px; color: #ffd580; }
         #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #status.failed { color: #f48771; }
         #out { flex: 1 1 auto; overflow: auto; padding: 8px 10px; font-family: var(--mono); font-size: 14px; }
         .block { position: relative; padding: 6px 8px; margin-bottom: 6px; border: 1px solid transparent; border-radius: 4px; }
         .block:hover { border-color: #3e3e42; }
@@ -38,158 +38,148 @@
         .meta { color: #808080; }
         .ok { color: #6a9955; }
         .err { color: #f48771; white-space: pre-wrap; }
+        .notice { color: #ffd580; padding: 4px 8px; }
         .hint { color: #808080; padding: 6px 8px; line-height: 1.6; }
         #input-wrap { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px;
             border-top: 1px solid #3e3e42; background: #1b1b1c; }
         #input-wrap .prompt { font-family: var(--mono); font-size: 14px; line-height: 20px; padding-top: 4px; }
-        #sql { flex: 1 1 auto; resize: none; min-height: 28px; max-height: 40vh; background: #1e1e1e; color: #d4d4d4;
+        /* 預設 5 行高，隨換行長高，最多半個畫面（再多就捲動）*/
+        #sql { flex: 1 1 auto; resize: none; min-height: 110px; max-height: 50vh; box-sizing: border-box; background: #1e1e1e; color: #d4d4d4;
             border: 1px solid #3e3e42; border-radius: 3px; padding: 4px 6px; font-family: var(--mono); font-size: 14px;
             line-height: 20px; outline: none; }
         #sql:focus { border-color: #0e639c; }
+        #sql:disabled { opacity: .6; }
     </style>
 </head>
 <body>
     <div id="bar">
-        <button id="run" class="primary" title="執行（Enter：以分號結尾時執行；Ctrl+Enter：直接執行）">▶ 執行</button>
+        <button id="run" class="primary" title="執行（Enter：以分號結尾時執行；Ctrl+Enter：直接執行）" disabled>▶ 執行</button>
+        <button id="stop" class="danger" title="中止正在執行的查詢" disabled>■ 停止</button>
         <button id="shot" title="把選取的執行結果（預設為最後一筆）截圖，插入左側文件的游標處">📷 截圖到文件</button>
-        <button id="tables" title="列出所有資料表">資料表</button>
+        <button id="tables" title="列出目前資料庫的資料表（SHOW TABLES）" disabled>資料表</button>
         <button id="clear" title="清除畫面（不影響資料庫）">清除畫面</button>
-        <button id="reimport" title="把資料庫還原成題目原始 .db">⟳ 重新匯入</button>
+        <button id="reimport" title="把資料庫還原成題目原始資料">⟳ 重新匯入</button>
         <span id="confirm">還原資料庫？所有修改都會消失
             <button id="confirm-yes" class="danger">確定</button><button id="confirm-no">取消</button></span>
-        <span id="status">正在載入資料庫…</span>
+        <span id="status">MySQL 啟動中…</span>
     </div>
     <div id="out">
         <div class="hint">
-            輸入 SQL（SQLite 語法），以分號 <b>;</b> 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令。<br>
+            這裡是 MySQL 8.0，題目資料已自動匯入（不需要 CREATE DATABASE / USE / SOURCE）。<br>
+            以分號 <b>;</b> 結尾按 Enter 執行，Shift+Enter 換行，Ctrl+Enter 直接執行，↑ / ↓ 叫出先前的指令。<br>
             點選一筆結果再按「📷 截圖到文件」，截圖會插入左側文件的游標處。
         </div>
     </div>
     <div id="input-wrap">
-        <span class="prompt">sqlite&gt;</span>
-        <textarea id="sql" rows="1" spellcheck="false" autocomplete="off" disabled placeholder="資料庫載入中…"></textarea>
+        <span class="prompt">mysql&gt;</span>
+        <textarea id="sql" rows="5" spellcheck="false" autocomplete="off" disabled placeholder="MySQL 啟動中…"></textarea>
     </div>
 
-    <script src="dbtools/sql-wasm.js"></script>
     <script>
     (function () {
         "use strict";
-        var DOM_MAX_ROWS = 500;      // 畫面最多顯示列數
         var SHOT_MAX_ROWS = 40;      // 截圖最多顯示列數
         var SHOT_MAX_WIDTH = 600;    // 插入文件的圖片寬度上限（px）
 
         var out = document.getElementById("out");
         var input = document.getElementById("sql");
         var statusEl = document.getElementById("status");
-        var SQL = null, db = null, original = null;
-        var blocks = [];             // { sql, results, error, el }
+        var runBtn = document.getElementById("run");
+        var stopBtn = document.getElementById("stop");
+        var tablesBtn = document.getElementById("tables");
+        var blocks = [];             // { sql, items, el }
         var selected = null;
         var history = [], histPos = 0, draft = "";
+        var ready = false, busy = false, pendingId = null, seq = 0;
+        var delimiter = ";";
+        var reimportPending = false;
 
         function bridge() { return window.sqlBridge || null; }
         function call(name) {
             var args = Array.prototype.slice.call(arguments, 1);
-            try { var b = bridge(); if (b && b[name]) { b[name].apply(b, args); } } catch (e) { }
+            try { var b = bridge(); if (b && b[name]) { b[name].apply(b, args); return true; } } catch (e) { }
+            return false;
         }
-        function setStatus(t) { statusEl.textContent = t; statusEl.title = t; }
+        function setStatus(t, failed) {
+            statusEl.textContent = t;
+            statusEl.title = t;
+            statusEl.classList.toggle("failed", !!failed);
+        }
+        function updateControls() {
+            input.disabled = !ready || busy;
+            runBtn.disabled = !ready || busy;
+            tablesBtn.disabled = !ready || busy;
+            stopBtn.disabled = !busy;
+            input.placeholder = ready ? "" : (busy ? "執行中…" : "MySQL 準備中…");
+        }
 
-        // ── 載入：sql.js（本地 wasm）+ 題目 .db（C# 由 Drive 下載後以 app://local/exam.db 提供）──
-        if (typeof initSqlJs === "undefined") {
-            setStatus("找不到 sql.js（請執行 Scripts/fetch-dbtools.sh 佈署）");
-            return;
-        }
-        initSqlJs({ locateFile: function (f) { return "dbtools/" + f; } }).then(function (lib) {
-            SQL = lib;
-            fetchDb();
-        }).catch(function (e) {
-            setStatus("SQL 引擎載入失敗：" + e.message);
-            call("log", "sql.js 載入失敗：" + e.message);
-        });
-
-        var tries = 0;
-        function fetchDb() {
-            tries++;
-            fetch("exam.db", { cache: "no-store" }).then(function (r) {
-                if (!r.ok) { throw new Error("HTTP " + r.status); }
-                return r.arrayBuffer();
-            }).then(function (buf) {
-                original = new Uint8Array(buf);
-                openDb();
-                input.disabled = false;
-                input.placeholder = "";
-                input.focus();
-                call("log", "資料庫已載入（" + tableNames().length + " 個資料表）。");
-            }).catch(function () {
-                setStatus("正在下載資料庫…（" + tries + "）");
-                // 下載可能已失敗：每 15 秒請 C# 重新從 Drive 下載一次
-                if (tries % 15 === 0) { call("redownload"); }
-                setTimeout(fetchDb, tries < 60 ? 1000 : 3000);
-            });
-        }
-        function openDb() {
-            if (db) { db.close(); }
-            db = new SQL.Database(original);   // 複製一份到記憶體；original 保持原樣供重新匯入
-            var n = tableNames().length;
-            setStatus("資料庫已載入（" + n + " 個資料表）");
-        }
-        function tableNames() {
-            var r = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
-            return r.length ? r[0].values.map(function (v) { return v[0]; }) : [];
-        }
+        // ── MySQL 狀態（由 C# 推送）──
+        window.__sqlStatus = function (state, message, database, delim) {
+            ready = state === "ready";
+            if (delim) { delimiter = delim; }
+            setStatus(message || state, state === "failed");
+            if (ready && reimportPending) {
+                reimportPending = false;
+                notice("── 已重新匯入資料庫（還原為題目原始資料）──");
+            }
+            if (state === "failed" && reimportPending) { reimportPending = false; }
+            updateControls();
+            if (ready && !busy) { input.focus(); }
+        };
+        // 頁面載入完成 → 請 C# 推目前狀態（C# 可能在頁面載入前就已經在啟動 MySQL）
+        (function hello(n) {
+            if (!call("ready") && n < 50) { setTimeout(function () { hello(n + 1); }, 100); }
+        })(0);
 
         // ── 執行 ──
-        function describe(sqlText, changes) {
-            return /^\s*(insert|update|delete|replace)\b/i.test(sqlText) ? "OK，影響 " + changes + " 列" : "OK";
-        }
-        function execute(sqlText) {
-            var block = { sql: sqlText, results: [], error: null };
-            try {
-                var it = db.iterateStatements(sqlText);
-                for (var r = it.next(); !r.done; r = it.next()) {
-                    var stmt = r.value;
-                    var cols = stmt.getColumnNames();
-                    if (cols.length) {
-                        var rows = [], total = 0;
-                        while (stmt.step()) {
-                            total++;
-                            if (rows.length < DOM_MAX_ROWS) { rows.push(stmt.get()); }
-                        }
-                        block.results.push({ columns: cols, rows: rows, total: total });
-                    } else {
-                        stmt.step();
-                        block.results.push({ message: describe(stmt.getSQL(), db.getRowsModified()) });
-                    }
-                }
-            } catch (e) {
-                block.error = String(e && e.message || e);
-            }
-            return block;
-        }
-        function summary(block) {
-            if (block.error) { return block.error; }
-            return block.results.map(function (r) { return r.message || (r.total + " 列"); }).join("; ") || "OK";
-        }
-
         function run(text) {
             var sqlText = (text == null ? input.value : text).trim();
-            if (!sqlText || !db) { return; }
+            if (!sqlText || !ready || busy) { return; }
             if (text == null) {
                 if (history[history.length - 1] !== sqlText) { history.push(sqlText); }
                 histPos = history.length;
                 input.value = "";
                 autoGrow();
             }
-            var block = execute(sqlText);
-            render(block);
-            call("executed", sqlText, !block.error, summary(block));
-            setStatus(block.error ? "執行錯誤" : "執行完成");
+            busy = true;
+            pendingId = String(++seq);
+            pendingSql = sqlText;
+            updateControls();
+            setStatus("執行中…");
+            if (!call("execute", pendingId, sqlText)) {
+                busy = false;
+                updateControls();
+                setStatus("無法連到 MySQL，請通知監考人員", true);
+            }
         }
+        var pendingSql = "";
+        window.__sqlResult = function (id, result) {
+            if (id !== pendingId) { return; }
+            busy = false;
+            pendingId = null;
+            if (result && result.delimiter) { delimiter = result.delimiter; }
+            var items = (result && result.items) || [];
+            render({ sql: pendingSql, items: items });
+            var failed = items.some(function (it) { return it.error; });
+            setStatus(failed ? "執行完成（有錯誤）" : "執行完成" + (result && result.database ? "　資料庫：" + result.database : ""));
+            updateControls();
+            input.focus();
+        };
 
         // ── 顯示 ──
-        function cellText(v) {
-            if (v === null) { return null; }
-            if (v instanceof Uint8Array) { return "<BLOB " + v.length + " bytes>"; }
-            return String(v);
+        function flat(items) {
+            var list = [];
+            items.forEach(function (it) { if (it.children) { list = list.concat(it.children); } else { list.push(it); } });
+            return list;
+        }
+        function notice(text) {
+            var hint = out.querySelector(".hint");
+            if (hint) { hint.remove(); }
+            var m = document.createElement("div");
+            m.className = "notice";
+            m.textContent = text;
+            out.appendChild(m);
+            out.scrollTop = out.scrollHeight;
         }
         function render(block) {
             var hint = out.querySelector(".hint");
@@ -198,54 +188,50 @@
             el.className = "block";
             var pre = document.createElement("pre");
             pre.className = "cmd";
-            var p = document.createElement("span");
-            p.className = "prompt";
-            p.textContent = "sqlite> ";
-            pre.appendChild(p);
-            pre.appendChild(document.createTextNode(block.sql));
+            block.sql.split("\n").forEach(function (line, i) {
+                var p = document.createElement("span");
+                p.className = "prompt";
+                p.textContent = i ? "    -> " : "mysql> ";
+                pre.appendChild(p);
+                pre.appendChild(document.createTextNode(line + "\n"));
+            });
             el.appendChild(pre);
 
-            block.results.forEach(function (res) {
-                if (res.message) {
-                    var m = document.createElement("div");
-                    m.className = "ok";
-                    m.textContent = res.message;
-                    el.appendChild(m);
-                    return;
-                }
-                var t = document.createElement("table");
-                t.className = "res";
-                var tr = document.createElement("tr");
-                res.columns.forEach(function (c) {
-                    var th = document.createElement("th");
-                    th.textContent = c;
-                    tr.appendChild(th);
-                });
-                t.appendChild(tr);
-                res.rows.forEach(function (row) {
-                    var r = document.createElement("tr");
-                    row.forEach(function (v) {
-                        var td = document.createElement("td");
-                        var s = cellText(v);
-                        if (s === null) { td.className = "null"; td.textContent = "NULL"; } else { td.textContent = s; }
-                        r.appendChild(td);
+            flat(block.items).forEach(function (res) {
+                if (res.columns) {
+                    var t = document.createElement("table");
+                    t.className = "res";
+                    var tr = document.createElement("tr");
+                    res.columns.forEach(function (c) {
+                        var th = document.createElement("th");
+                        th.textContent = c;
+                        tr.appendChild(th);
                     });
-                    t.appendChild(r);
-                });
-                el.appendChild(t);
-                var meta = document.createElement("div");
-                meta.className = "meta";
-                meta.textContent = res.total > res.rows.length
-                    ? "(共 " + res.total + " 列，僅顯示前 " + res.rows.length + " 列)"
-                    : "(" + res.total + " 列)";
-                el.appendChild(meta);
+                    t.appendChild(tr);
+                    (res.rows || []).forEach(function (row) {
+                        var r = document.createElement("tr");
+                        row.forEach(function (v) {
+                            var td = document.createElement("td");
+                            if (v === null) { td.className = "null"; td.textContent = "NULL"; } else { td.textContent = v; }
+                            r.appendChild(td);
+                        });
+                        t.appendChild(r);
+                    });
+                    if (res.columns.length && (res.rows || []).length) { el.appendChild(t); }
+                }
+                if (res.info) {
+                    var m = document.createElement("div");
+                    m.className = res.columns ? "meta" : "ok";
+                    m.textContent = res.info + (res.rows && res.total > res.rows.length ? "（畫面只顯示前 " + res.rows.length + " 列）" : "");
+                    el.appendChild(m);
+                }
+                if (res.error) {
+                    var e = document.createElement("div");
+                    e.className = "err";
+                    e.textContent = res.error;
+                    el.appendChild(e);
+                }
             });
-            if (block.error) {
-                var e = document.createElement("div");
-                e.className = "err";
-                e.textContent = "錯誤：" + block.error;
-                el.appendChild(e);
-            }
 
             var btn = document.createElement("button");
             btn.className = "shot";
@@ -302,45 +288,49 @@
                 ctx.font = font(opts.bold);
                 var x = PAD + (opts.indent || 0);
                 width = Math.max(width, x + ctx.measureText(t).width);
-                ops.push({ kind: "text", t: t, x: x, y: y, color: color, bold: opts.bold, italic: opts.italic });
+                ops.push({ kind: "text", t: t, x: x, y: y, color: color, bold: opts.bold });
                 y += LINE;
             }
             ctx.font = font();
-            var promptW = ctx.measureText("sqlite> ").width;
-            wrap(ctx, block.sql, MAX_TEXT - promptW).forEach(function (line, i) {
-                ops.push({ kind: "text", t: i ? "   ...> " : "sqlite> ", x: PAD, y: y, color: "#6a9955" });
-                text(line, "#dcdcaa", { indent: promptW });
+            var promptW = ctx.measureText("mysql> ").width;
+            var first = true;
+            block.sql.split("\n").forEach(function (srcLine) {
+                wrap(ctx, srcLine, MAX_TEXT - promptW).forEach(function (line) {
+                    ops.push({ kind: "text", t: first ? "mysql> " : "    -> ", x: PAD, y: y, color: "#6a9955" });
+                    first = false;
+                    text(line, "#dcdcaa", { indent: promptW });
+                });
             });
 
-            block.results.forEach(function (res) {
-                if (res.message) { text(res.message, "#6a9955"); return; }
-                var rows = res.rows.slice(0, SHOT_MAX_ROWS).map(function (r) { return r.map(cellText); });
-                var widths = res.columns.map(function (c, i) {
-                    ctx.font = font(true);
-                    var w = ctx.measureText(c).width;
+            flat(block.items).forEach(function (res) {
+                if (res.columns && res.rows && res.rows.length) {
+                    var rows = res.rows.slice(0, SHOT_MAX_ROWS);
+                    var widths = res.columns.map(function (c, i) {
+                        ctx.font = font(true);
+                        var w = ctx.measureText(c).width;
+                        ctx.font = font();
+                        rows.forEach(function (r) { w = Math.max(w, ctx.measureText(r[i] === null ? "NULL" : r[i]).width); });
+                        return Math.min(MAX_CELL, Math.ceil(w)) + CELL_PAD * 2;
+                    });
+                    var tableW = widths.reduce(function (a, b) { return a + b; }, 0);
+                    y += 4;
+                    ops.push({ kind: "table", x: PAD, y: y, widths: widths, header: res.columns, rows: rows });
+                    y += LINE * (rows.length + 1) + 6;
+                    width = Math.max(width, PAD + tableW);
+                    if (res.total > rows.length) { text("（截圖顯示前 " + rows.length + " 列）", "#808080"); }
+                }
+                if (res.info) { text(res.info, res.columns ? "#808080" : "#6a9955"); }
+                if (res.error) {
                     ctx.font = font();
-                    rows.forEach(function (r) { w = Math.max(w, ctx.measureText(r[i] === null ? "NULL" : r[i]).width); });
-                    return Math.min(MAX_CELL, Math.ceil(w)) + CELL_PAD * 2;
-                });
-                var tableW = widths.reduce(function (a, b) { return a + b; }, 0);
-                y += 4;
-                ops.push({ kind: "table", x: PAD, y: y, widths: widths, header: res.columns, rows: rows });
-                y += LINE * (rows.length + 1) + 6;
-                width = Math.max(width, PAD + tableW);
-                text(res.total > rows.length
-                    ? "(共 " + res.total + " 列，截圖顯示前 " + rows.length + " 列)"
-                    : "(" + res.total + " 列)", "#808080");
+                    wrap(ctx, res.error, MAX_TEXT).forEach(function (l) { text(l, "#f48771"); });
+                }
             });
-            if (block.error) {
-                ctx.font = font();
-                wrap(ctx, "錯誤：" + block.error, MAX_TEXT).forEach(function (l) { text(l, "#f48771"); });
-            }
             return { ops: ops, width: Math.ceil(width + PAD), height: Math.ceil(y + PAD) };
         }
 
         function draw(ctx, op) {
             if (op.kind === "text") {
-                ctx.font = (op.italic ? "italic " : "") + font(op.bold);
+                ctx.font = font(op.bold);
                 ctx.fillStyle = op.color;
                 ctx.fillText(op.t, op.x, op.y + LINE / 2);
                 return;
@@ -397,29 +387,45 @@
         }
 
         // ── 輸入區 ──
-        // 去掉字串 / 註解後，最後一個有效字元是分號 → 指令完整
+        // 與 mysql 命令列相同：去掉字串 / 註解後以目前的分隔符號結尾（或是單獨一行 DELIMITER 指令）→ 送出
         function isComplete(text) {
-            var last = "", i = 0, n = text.length;
+            var delim = delimiter, i = 0, n = text.length, endsWithDelim = false, atStart = true;
             while (i < n) {
-                var c = text[i];
-                if (c === "'" || c === '"' || c === "`" || c === "[") {
-                    var close = c === "[" ? "]" : c;
-                    var j = text.indexOf(close, i + 1);
-                    if (j < 0) { return false; }
-                    i = j + 1; last = close; continue;
+                if (atStart) {
+                    var rest = text.slice(i);
+                    var m = /^\s*DELIMITER[ \t]+(\S+)[ \t]*(\r?\n|$)/i.exec(rest);
+                    if (m) { delim = m[1]; i += m[0].length; endsWithDelim = true; continue; }
                 }
-                if (c === "-" && text[i + 1] === "-") { var nl = text.indexOf("\n", i); if (nl < 0) { break; } i = nl + 1; continue; }
-                if (c === "/" && text[i + 1] === "*") { var e = text.indexOf("*/", i + 2); if (e < 0) { return false; } i = e + 2; continue; }
-                if (!/\s/.test(c)) { last = c; }
+                var c = text[i];
+                if (c === "'" || c === '"' || c === "`") {
+                    var j = i + 1;
+                    while (j < n) {
+                        if (text[j] === "\\" && c !== "`") { j += 2; continue; }
+                        if (text[j] === c) { if (text[j + 1] === c) { j += 2; continue; } break; }
+                        j++;
+                    }
+                    if (j >= n) { return false; }
+                    i = j + 1; endsWithDelim = false; atStart = false; continue;
+                }
+                if (c === "#" || (c === "-" && text[i + 1] === "-" && /\s/.test(text[i + 2] || " "))) {
+                    var nl = text.indexOf("\n", i); if (nl < 0) { break; } i = nl + 1; continue;
+                }
+                if (c === "/" && text[i + 1] === "*") {
+                    var e = text.indexOf("*/", i + 2); if (e < 0) { return false; } i = e + 2; endsWithDelim = false; atStart = false; continue;
+                }
+                if (text.substr(i, delim.length) === delim) { i += delim.length; endsWithDelim = true; atStart = true; continue; }
+                if (c === "\\" && (text[i + 1] === "g" || text[i + 1] === "G")) { i += 2; endsWithDelim = true; atStart = true; continue; }
+                if (!/\s/.test(c)) { endsWithDelim = false; atStart = false; }
                 i++;
             }
-            return last === ";";
+            return endsWithDelim;
         }
         function autoGrow() {
-            input.style.height = "auto";
-            input.style.height = Math.min(input.scrollHeight + 2, window.innerHeight * 0.4) + "px";
+            input.style.height = "auto";   // 先縮回 CSS 的最小高度，再依內容長高
+            input.style.height = Math.min(input.scrollHeight + 2, window.innerHeight * 0.5) + "px";
         }
         input.addEventListener("input", autoGrow);
+        window.addEventListener("resize", autoGrow);
         input.addEventListener("keydown", function (e) {
             if (e.isComposing) { return; }
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); return; }
@@ -441,37 +447,33 @@
         });
 
         // ── 工具列 ──
-        document.getElementById("run").addEventListener("click", function () { run(); input.focus(); });
+        runBtn.addEventListener("click", function () { run(); });
+        stopBtn.addEventListener("click", function () { call("cancel"); setStatus("正在中止查詢…"); });
         document.getElementById("shot").addEventListener("click", function () { screenshot(null); });
-        document.getElementById("tables").addEventListener("click", function () {
-            run("SELECT name AS 資料表 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;");
-        });
+        tablesBtn.addEventListener("click", function () { run("SHOW TABLES;"); });
         document.getElementById("clear").addEventListener("click", function () {
             blocks = []; selected = null; out.innerHTML = ""; input.focus();
         });
         var confirmEl = document.getElementById("confirm");
         document.getElementById("reimport").addEventListener("click", function () {
-            if (!original) { fetchDb(); return; }
+            if (busy) { setStatus("請先等目前的查詢結束（或按「停止」）"); return; }
             confirmEl.style.display = "inline-flex";
         });
         document.getElementById("confirm-no").addEventListener("click", function () { confirmEl.style.display = "none"; });
         document.getElementById("confirm-yes").addEventListener("click", function () {
             confirmEl.style.display = "none";
-            openDb();
-            var m = document.createElement("div");
-            m.className = "block ok";
-            m.textContent = "── 已重新匯入資料庫（還原為題目原始內容）──";
-            out.appendChild(m);
-            out.scrollTop = out.scrollHeight;
-            call("reimported");
-            call("executed", "-- 重新匯入資料庫", true, "已還原為題目原始 .db");
-            input.focus();
+            reimportPending = true;
+            ready = false;
+            updateControls();
+            setStatus("正在重新匯入…");
+            call("reimport");
         });
 
         // ── 拖放一律禁止（擋掉從外部拖入文字 / 檔案）──
         ["dragover", "drop"].forEach(function (t) {
             document.addEventListener(t, function (e) { e.preventDefault(); }, true);
         });
+        autoGrow();
     })();
     </script>
 </body>

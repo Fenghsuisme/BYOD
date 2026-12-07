@@ -35,6 +35,18 @@ jobs:
       - name: Publish (self-contained，考試機不需 .NET)
         run: dotnet publish App/ByodKioskBrowser.App.csproj -c Release -r linux-x64 --self-contained true -o publish
 
+      - name: 附上 MySQL 8.0（資料庫模式）
+        run: ./Scripts/fetch-mysql.sh linux publish
+
+      - name: 實測：MySQL 自我測試
+        run: |
+          sudo apt-get install -y libaio1t64 libnuma1 >/dev/null
+          ./publish/ByodKioskBrowser --mysql-selftest 2>&1 | tee selftest.log | grep -v '^\[mysqld\]'
+          status=${PIPESTATUS[0]}
+          grep -E '^(OK|FAIL|PASS|FAILED)' selftest.log | sed 's/^/::notice::/' | head -20
+          rm -rf publish/logs
+          exit "$status"
+
       - name: Trim
         run: |
           # CEF 介面語系只留英文與繁中；除錯符號檔用不到

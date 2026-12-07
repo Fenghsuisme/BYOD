@@ -77,7 +77,7 @@ fi
 cleanup() {
     ./Scripts/desktop-lock.sh unlock || true
     local tmp="${TMPDIR:-/tmp}"
-    rm -rf "$tmp"/ByodKiosk_* "$tmp"/byod_exam_* "$tmp"/byod_run_* 2>/dev/null || true
+    rm -rf "$tmp"/ByodKiosk_* "$tmp"/byod_exam_* "$tmp"/byod_run_* "$tmp"/byod_mysql_* 2>/dev/null || true
 }
 trap cleanup EXIT
 

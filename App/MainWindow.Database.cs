@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,12 +13,18 @@ namespace ByodKioskBrowser;
 
 /// <summary>
 /// 資料庫模式（BYOD_MODE=db）：
-/// 左側 docx.html 編輯 Drive 上的 Word 題目檔，右側 sql.html 以 sql.js 對 Drive 上的 .db 執行 SQL。
+/// 左側 docx.html 編輯 Drive 上的 Word 題目檔；右側 sql.html 是 MySQL 執行區，
+/// SQL 交給內附的 MySQL 8.0（MySqlService）執行，題目資料為同一個 Drive 資料夾裡的 .sql 匯出檔。
 /// 截圖（右）→ 插入文件游標處（左）；結束時把文件轉成 .docx 存到本場資料夾、log 資料夾與桌面。
 /// </summary>
 public partial class MainWindow
 {
     private const string DocFallbackName = "資料庫作答";
+
+    private MySqlService? _mysql;
+    private volatile string? _sqlDumpPath;
+    private volatile string? _sqlDumpName;
+    private int _reimporting;
 
     private string SqlHistoryPath => Path.Combine(_sessionFolder, "sql_history.sql");
     private string DocAutosavePath => Path.Combine(_sessionFolder, "作答_自動備份.html");
@@ -41,6 +48,7 @@ public partial class MainWindow
             _latestDocHtml = html;
             _docWaiter?.TrySetResult(html);
         };
+        _hostBridge.DocSaveRequested += html => Dispatcher.UIThread.Post(async () => await ManualSaveAsync(html));
         _hostBridge.PageLog += msg => _detector.Record(CheatingEventType.Info, "[文件] " + msg);
 
         // 右側 SQL 頁：剪貼簿 / 輸入法 / 點擊，與判題頁同一套處理
@@ -58,11 +66,184 @@ public partial class MainWindow
                 $"window.__insertImage && window.__insertImage({JsString(dataUrl)}, {(int)Math.Clamp(width, 50, 2000)})");
             _detector.Record(CheatingEventType.Info, "SQL 結果截圖已插入文件。");
         });
-        _sqlBridge.Executed += AppendSqlHistory;
-        _sqlBridge.Reimported += () => _detector.Record(CheatingEventType.Info, "學生重新匯入資料庫（還原為題目原始 .db）。");
-        _sqlBridge.RedownloadRequested += () => Dispatcher.UIThread.Post(StartDatabaseExamDownload);
+        _sqlBridge.PageReady += () => Dispatcher.UIThread.Post(PushSqlStatus);
+        _sqlBridge.ExecuteRequested += (id, sql) => _ = Task.Run(() => ExecuteSqlAsync(id, sql));
+        _sqlBridge.CancelRequested += () => _ = Task.Run(async () =>
+        {
+            if (_mysql != null) await _mysql.CancelAsync();
+            _detector.Record(CheatingEventType.Info, "學生中止查詢。");
+        });
+        _sqlBridge.ReimportRequested += () => _ = Task.Run(ReimportAsync);
         _sqlBridge.PageLog += msg => _detector.Record(CheatingEventType.Info, "[SQL] " + msg);
     }
+
+    /// <summary>
+    /// 開考：背景同時進行 ① 啟動 MySQL ② 由 Drive 下載題目 .docx 與 .sql，兩者都好了就匯入。
+    /// 學生看題目的同時 MySQL 就在準備，通常幾秒到十幾秒內就緒。
+    /// </summary>
+    private void StartDatabaseExam()
+    {
+        // Linux 由 run.sh 讀 db-id.txt 後設 BYOD_DB_ID；Windows 直接執行 exe，改在這裡讀
+        var source = Environment.GetEnvironmentVariable("BYOD_DB_ID");
+        if (string.IsNullOrWhiteSpace(source)) source = ReadSourceFile("db-id.txt");
+        if (string.IsNullOrWhiteSpace(source) || DriveService.FolderId(source) == null)
+        {
+            var msg = string.IsNullOrWhiteSpace(source)
+                ? "未設定題目來源（db-id.txt），請通知監考人員。"
+                : "db-id.txt 必須是 Drive「資料夾」連結（內含 .docx 與 .sql），請通知監考人員。";
+            Console.WriteLine("[BYOD] " + msg);
+            _detector.Record(CheatingEventType.Info, msg);
+            PushSqlStatus("failed", msg);
+            return;
+        }
+
+        _mysql = MySqlService.Create();
+        if (_mysql == null)
+        {
+            const string msg = "找不到內附的 MySQL（程式資料夾的 mysql/），請通知監考人員。";
+            Console.WriteLine("[BYOD] " + msg);
+            _detector.Record(CheatingEventType.Info, msg);
+            PushSqlStatus("failed", msg);
+        }
+        else
+        {
+            _mysql.StateChanged += (state, message) =>
+            {
+                Console.WriteLine($"[BYOD-mysql] {state}：{message}");
+                if (state is MySqlService.ServiceState.Ready or MySqlService.ServiceState.Failed)
+                    _detector.Record(CheatingEventType.Info, "MySQL：" + message);
+                Dispatcher.UIThread.Post(PushSqlStatus);
+            };
+        }
+
+        // 題目 Word 檔
+        _ = Task.Run(() => DownloadWithRetryAsync(source, DriveService.Docx, file =>
+        {
+            _docOriginalName = file.OriginalName;
+            LocalAssetSchemeHandlerFactory.SetCachedFile("exam.docx", file.Path);
+        }));
+
+        // MySQL 啟動 + 題目 .sql 下載 → 匯入
+        if (_mysql == null) return;
+        var mysql = _mysql;
+        _ = Task.Run(async () =>
+        {
+            var start = mysql.StartAsync();
+            var dump = DownloadWithRetryAsync(source, DriveService.Sql, file =>
+            {
+                _sqlDumpPath = file.Path;
+                _sqlDumpName = file.OriginalName;
+                // 登記為暫存題目檔：結束時一併刪除（app:// 不會提供 .sql 給頁面）
+                LocalAssetSchemeHandlerFactory.SetCachedFile("exam.sql", file.Path);
+            });
+            try
+            {
+                await Task.WhenAll(start, dump);
+                if (_sqlDumpPath != null)
+                    await mysql.ImportAsync(_sqlDumpPath, Path.GetFileNameWithoutExtension(_sqlDumpName));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[BYOD-mysql] 準備資料庫失敗：" + ex.Message);
+            }
+        });
+    }
+
+    /// <summary>由 Drive 下載題目檔；失敗時每 10 秒重試，最多 12 次（約 2 分鐘）。</summary>
+    private async Task DownloadWithRetryAsync(string source, DriveService.FileKind kind, Action<DriveService.DownloadedFile> onDone)
+    {
+        for (var attempt = 1; attempt <= 12; attempt++)
+        {
+            try
+            {
+                var file = await DriveService.DownloadAsync(source, kind);
+                onDone(file);
+                Console.WriteLine($"[BYOD] 已下載{kind.Description}：{file.OriginalName} → {file.Path}");
+                _detector.Record(CheatingEventType.Info, $"已下載題目{kind.Description}：{file.OriginalName}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[BYOD] {kind.Description}下載失敗（第 {attempt} 次）：{ex.Message}");
+                if (attempt == 1 || attempt == 12)
+                    _detector.Record(CheatingEventType.Info, $"{kind.Description}下載失敗（第 {attempt} 次）：{ex.Message}");
+                if (kind == DriveService.Sql)
+                    Dispatcher.UIThread.Post(() => PushSqlStatus("starting", $"題目資料下載失敗，重試中（{attempt}/12）：{ex.Message}"));
+                if (attempt < 12) await Task.Delay(10000);
+            }
+        }
+        if (kind == DriveService.Sql)
+            Dispatcher.UIThread.Post(() => PushSqlStatus("failed", "無法下載題目資料（.sql），請通知監考人員。"));
+    }
+
+    /// <summary>學生按「重新匯入」：還原為題目原始資料（MySQL 停了會重新啟動；.sql 沒下載成功會再下載一次）。</summary>
+    private async Task ReimportAsync()
+    {
+        if (_mysql == null || Interlocked.Exchange(ref _reimporting, 1) == 1) return;
+        try
+        {
+            _detector.Record(CheatingEventType.Info, "學生重新匯入資料庫。");
+            AppendSqlHistory("-- 重新匯入資料庫", true, "還原為題目原始資料");
+            if (_sqlDumpPath == null || !File.Exists(_sqlDumpPath))
+            {
+                var source = Environment.GetEnvironmentVariable("BYOD_DB_ID");
+                if (string.IsNullOrWhiteSpace(source)) source = ReadSourceFile("db-id.txt");
+                if (!string.IsNullOrWhiteSpace(source))
+                    await DownloadWithRetryAsync(source, DriveService.Sql, file =>
+                    {
+                        _sqlDumpPath = file.Path;
+                        _sqlDumpName = file.OriginalName;
+                        LocalAssetSchemeHandlerFactory.SetCachedFile("exam.sql", file.Path);
+                    });
+            }
+            if (_sqlDumpPath != null)
+                await _mysql.ImportAsync(_sqlDumpPath, Path.GetFileNameWithoutExtension(_sqlDumpName));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[BYOD-mysql] 重新匯入失敗：" + ex.Message);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _reimporting, 0);
+        }
+    }
+
+    /// <summary>執行學生輸入的 SQL，結果推回頁面並寫入 sql_history.sql。</summary>
+    private async Task ExecuteSqlAsync(string id, string sql)
+    {
+        string json;
+        if (_mysql == null)
+        {
+            json = "{\"items\":[{\"error\":\"MySQL 無法使用，請通知監考人員。\"}],\"delimiter\":\";\"}";
+        }
+        else
+        {
+            var result = await _mysql.ExecuteAsync(sql);
+            json = result.ToJson();
+            var ok = result.Items.All(i => i.Error == null);
+            AppendSqlHistory(sql, ok, string.Join("; ", result.Items.Select(i => i.Summary)));
+        }
+        Dispatcher.UIThread.Post(() =>
+            _editorBrowser?.ExecuteJavaScript($"window.__sqlResult && window.__sqlResult({JsString(id)}, {json})"));
+    }
+
+    private void PushSqlStatus()
+    {
+        if (_mysql == null) return;
+        var state = _mysql.State switch
+        {
+            MySqlService.ServiceState.Ready => "ready",
+            MySqlService.ServiceState.Failed => "failed",
+            MySqlService.ServiceState.Importing => "importing",
+            _ => "starting"
+        };
+        PushSqlStatus(state, _mysql.StatusMessage);
+    }
+
+    private void PushSqlStatus(string state, string message) =>
+        _editorBrowser?.ExecuteJavaScript(
+            $"window.__sqlStatus && window.__sqlStatus({JsString(state)}, {JsString(message)}, {JsString(_mysql?.Database ?? "")}, {JsString(_mysql?.Delimiter ?? ";")})");
 
     /// <summary>每段執行過的 SQL 即時附加到本場資料夾的 sql_history.sql（當機也保留）。</summary>
     private void AppendSqlHistory(string sql, bool ok, string summary)
@@ -80,68 +261,60 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// 背景由 Drive 下載題目 .docx 與 .db（db-id.txt 的資料夾連結）。已下載過的不重抓；
-    /// SQL 頁取不到 exam.db 時會再呼叫一次（重試失敗的下載）。
-    /// </summary>
-    private void StartDatabaseExamDownload()
+    /// <summary>學生按「存檔」：寫出 .docx（不結束程式），把結果回報給文件頁顯示。</summary>
+    private async Task ManualSaveAsync(string html)
     {
-        // Linux 由 run.sh 讀 db-id.txt 後設 BYOD_DB_ID；Windows 直接執行 exe，改在這裡讀
-        var source = Environment.GetEnvironmentVariable("BYOD_DB_ID");
-        if (string.IsNullOrWhiteSpace(source)) source = ReadSourceFile("db-id.txt");
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            Console.WriteLine("[BYOD] 未設定資料庫題目來源（請在 db-id.txt 填入 Drive 資料夾連結）。");
-            _detector.Record(CheatingEventType.Info, "未設定資料庫題目來源（db-id.txt）。");
-            return;
-        }
-        if (DriveService.FolderId(source) == null)
-        {
-            Console.WriteLine("[BYOD] db-id.txt 必須是 Drive「資料夾」連結（內含 .docx 與 .db）。");
-            _detector.Record(CheatingEventType.Info, "db-id.txt 不是 Drive 資料夾連結。");
-            return;
-        }
-        if (Interlocked.Exchange(ref _dbDownloading, 1) == 1) return;   // 下載中
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await DownloadIfMissingAsync(source, DriveService.Docx, "exam.docx", name => _docOriginalName = name);
-                await DownloadIfMissingAsync(source, DriveService.Sqlite, "exam.db", null);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _dbDownloading, 0);
-            }
-        });
-    }
-
-    private async Task DownloadIfMissingAsync(string source, DriveService.FileKind kind, string servedName, Action<string?>? onName)
-    {
-        if (LocalAssetSchemeHandlerFactory.HasCachedFile(servedName)) return;
+        _latestDocHtml = html;
+        bool ok;
+        string msg;
         try
         {
-            var file = await DriveService.DownloadAsync(source, kind);
-            onName?.Invoke(file.OriginalName);
-            LocalAssetSchemeHandlerFactory.SetCachedFile(servedName, file.Path);
-            Console.WriteLine($"[BYOD] 已下載{kind.Description}：{file.OriginalName} → {file.Path}");
-            _detector.Record(CheatingEventType.Info, $"已下載題目{kind.Description}：{file.OriginalName}");
+            ok = await SaveDocxAsync(html);
+            msg = ok
+                ? $"已存檔 {DateTime.Now:HH:mm:ss}（桌面/{Path.GetFileName(DesktopFolder())}/{OutputDocxName()}）"
+                : "存檔失敗，請通知監考人員";
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[BYOD] {kind.Description}下載失敗：{ex.Message}");
-            _detector.Record(CheatingEventType.Info, $"{kind.Description}下載失敗：{ex.Message}");
+            ok = false;
+            msg = "存檔失敗：" + ex.Message;
         }
+        _detector.Record(CheatingEventType.Info, ok ? "學生手動存檔。" : "學生手動存檔失敗。");
+        _judgeBrowser?.ExecuteJavaScript(
+            $"window.__saveResult && window.__saveResult({(ok ? "true" : "false")}, {JsString(msg)})");
     }
 
     /// <summary>
-    /// 繳交：取得文件 HTML → 轉 .docx → 存本場資料夾 / log 資料夾 / 桌面，並記錄 SHA-256。
-    /// SQL 紀錄（sql_history.sql）一併複製到 log 資料夾。回傳 .docx 是否成功寫入。
+    /// 結束繳交：向文件頁取得最新 HTML 後存成 .docx。回傳 .docx 是否成功寫入。
     /// </summary>
     private async Task<bool> SubmitDatabaseExamAsync()
     {
         var html = await CollectDocHtmlAsync();
+        return await SaveDocxAsync(html);
+    }
+
+    // 手動存檔與結束繳交可能同時發生（連按 / 存檔中按結束），一次只寫一份
+    private readonly SemaphoreSlim _saveLock = new(1, 1);
+
+    /// <summary>
+    /// 把文件 HTML 轉成 .docx 存到本場資料夾 / log 資料夾 / 桌面，並記錄 SHA-256。
+    /// SQL 紀錄（sql_history.sql）一併複製到 log 資料夾。回傳 .docx 是否成功寫入。
+    /// </summary>
+    private async Task<bool> SaveDocxAsync(string html)
+    {
+        await _saveLock.WaitAsync();
+        try
+        {
+            return await SaveDocxCoreAsync(html);
+        }
+        finally
+        {
+            _saveLock.Release();
+        }
+    }
+
+    private async Task<bool> SaveDocxCoreAsync(string html)
+    {
         var fileName = OutputDocxName();
 
         // 原始 HTML 一定先留一份：轉檔失敗時監考人員仍可救回作答

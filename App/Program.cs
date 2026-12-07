@@ -17,6 +17,13 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // 不開視窗的 MySQL 自我測試（CI / 開發機確認內附 mysqld 可用）
+        if (args.Length > 0 && args[0] == "--mysql-selftest")
+        {
+            return ByodKioskBrowser.Execution.MySqlSelfTest.RunAsync(args.Length > 1 ? args[1] : null, args.Length > 2 ? args[2] : null)
+                .GetAwaiter().GetResult();
+        }
+
         CachePath = Path.Combine(
             Path.GetTempPath(), "ByodKiosk_" + Guid.NewGuid().ToString("N"));
 
@@ -141,6 +148,9 @@ internal static class Program
             // 忽略
         }
 
+        // 資料庫模式的 mysqld（關閉並刪除 TEMP 裡的資料目錄）
+        try { ByodKioskBrowser.Execution.MySqlService.Current?.Dispose(); } catch { }
+
         try
         {
             CefRuntime.Shutdown(); // 先關閉 CEF 才能釋放快取檔案鎖
@@ -157,7 +167,7 @@ internal static class Program
     private static void DeleteStaleTempFiles()
     {
         var tmp = Path.GetTempPath();
-        foreach (var pattern in new[] { "ByodKiosk_*", "byod_run_*" })
+        foreach (var pattern in new[] { "ByodKiosk_*", "byod_run_*", "byod_mysql_*" })
         {
             foreach (var dir in SafeEnumerate(() => Directory.EnumerateDirectories(tmp, pattern)))
             {
@@ -209,6 +219,9 @@ internal static class Program
         {
             // 忽略
         }
+
+        // mysqld 自己關（等它結束才能刪資料目錄）；下面再殺其餘子行程
+        try { ByodKioskBrowser.Execution.MySqlService.Current?.Dispose(); } catch { }
 
         foreach (var child in ChildProcessIds())
         {

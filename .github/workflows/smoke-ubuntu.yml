@@ -45,6 +45,17 @@ jobs:
       - name: fetch-release.sh
         run: ./Scripts/fetch-release.sh
 
+      - name: MySQL（資料庫模式）自我測試
+        run: |
+          ./dist/ByodKioskBrowser --mysql-selftest 2>&1 | tee mysql-selftest.log | grep -v '^\[mysqld\]'
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            body="$(grep -v '^\[mysqld\]' mysql-selftest.log | tail -n 30 | cut -c1-300 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')"
+            echo "::error title=${{ matrix.ubuntu }} MySQL::$body"
+            exit 1
+          fi
+        shell: bash
+
       - name: Launch under Xvfb (30 s)
         run: |
           Xvfb :99 -screen 0 1600x900x24 &
@@ -87,5 +98,6 @@ jobs:
           path: |
             screenshot-*.png
             app.log
+            mysql-selftest.log
             dist/logs/cef.log
           if-no-files-found: ignore

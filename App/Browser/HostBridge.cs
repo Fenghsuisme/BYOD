@@ -41,6 +41,11 @@ public sealed class HostBridge
     /// <summary>頁面回報一則訊息（載入完成 / 失敗等），寫入事件紀錄。</summary>
     public event Action<string>? PageLog;
 
+    /// <summary>學生按下「存檔」/ Ctrl+S，帶入目前 HTML。</summary>
+    public event Action<string>? DocSaveRequested;
+
+    public void saveDoc(string html) => DocSaveRequested?.Invoke(html ?? string.Empty);
+
     public void docChanged(string html) => DocChanged?.Invoke(html ?? string.Empty);
 
     public void submitDoc(string html) => DocSubmitted?.Invoke(html ?? string.Empty);

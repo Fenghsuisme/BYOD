@@ -33,7 +33,8 @@ public static class DriveService
     public static readonly FileKind Pdf = new(".pdf", "PDF", b => StartsWith(b, "%PDF"));
     // .docx 是 zip 檔
     public static readonly FileKind Docx = new(".docx", "Word 檔（.docx）", b => StartsWith(b, "PK\u0003\u0004"));
-    public static readonly FileKind Sqlite = new(".db", "SQLite 資料庫（.db）", b => StartsWith(b, "SQLite format 3\0"));
+    // MySQL 匯出檔（phpMyAdmin / mysqldump）：純文字；擋掉 Drive 回傳的 HTML 錯誤頁
+    public static readonly FileKind Sql = new(".sql", "MySQL 匯出檔（.sql）", LooksLikeSqlDump);
 
     /// <summary>下載的檔案：暫存路徑與 Drive 上的原始檔名（檔案連結模式下可能為 null）。</summary>
     public sealed record DownloadedFile(string Path, string? OriginalName);
@@ -98,6 +99,13 @@ public static class DriveService
         var path = Path.Combine(Path.GetTempPath(), "byod_exam_" + Guid.NewGuid().ToString("N") + kind.Extension);
         await File.WriteAllBytesAsync(path, bytes);
         return path;
+    }
+
+    private static bool LooksLikeSqlDump(byte[] bytes)
+    {
+        var head = Encoding.UTF8.GetString(bytes, 0, Math.Min(bytes.Length, 1 << 20)).TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+        if (head.StartsWith('<')) return false;
+        return head.Contains("CREATE", StringComparison.OrdinalIgnoreCase) || head.Contains("INSERT", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool StartsWith(byte[] bytes, string prefix)
