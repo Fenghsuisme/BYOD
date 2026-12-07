@@ -78,9 +78,10 @@ BYOD/
 2. 解壓，得到 `BYOD-Exam/` 資料夾；OOP 場先編輯其中的 `pdf-id.txt`，資料庫場先編輯 `db-id.txt`。
 3. 把 `BYOD-Exam/` 複製到每台電腦（桌面或任一可寫入的位置）。**經由 USB 隨身碟（exFAT / FAT32）複製**可去除「從網路下載」標記，避免每台都跳 SmartScreen 警告。
 4. 考試時雙擊 `程式設計.cmd`、`OOP資料結構.cmd` 或 `資料庫.cmd`。
+5. **更新**：雙擊 `更新.cmd`（考試程式要先關閉）。先比對版本，有新版才下載整包並覆蓋本資料夾，保留 `exams/`、`logs/`；暫存檔結束時刪除，不改系統設定。`更新.cmd -Force` 可強制重新下載。注意 `pdf-id.txt` / `db-id.txt` 也會換成 repo 裡的版本。
 
 - 內附免安裝 C/C++ 編譯器 `w64devkit/`，學生程式以 `-static` 連結。
-- 考試中於程式內攔截 Win 鍵、Alt+Tab、Alt+Esc、Ctrl+Esc、Ctrl+Shift+Esc、Alt+F4（低階鍵盤掛鉤，程式結束即失效、零殘留）；Ctrl+Alt+Del、Win+L 無法攔截，由失焦偵測記錄。
+- 考試中於程式內攔截 Win 鍵、Alt+Tab、Alt+Esc、Ctrl+Esc、Ctrl+Shift+Esc、Alt+F4（低階鍵盤掛鉤，程式結束即失效、零殘留）；Ctrl+Alt+Del、Win+L 無法攔截，由失焦偵測記錄。Win+空白鍵（切換輸入法）由程式代為切換，可正常切到注音等中文輸入法。
 - 考試紀錄在 `BYOD-Exam/exams/` 與 `BYOD-Exam/logs/`；教室若有還原卡，重開機前要先收走。
 
 ## 部署：考試環境碟（Linux）
@@ -161,7 +162,7 @@ dotnet test  tests/ByodKioskBrowser.Tests/ByodKioskBrowser.Tests.csproj   # 邏�
   - 學生帳號沒有 `FILE` / `SHUTDOWN` 權限，`secure-file-priv` 指向暫存目錄：無法讀寫本機檔案。
   - `lower_case_table_names=1`：Windows / Linux 表名都不分大小寫（`CUSTOMER` 與 `customer` 相同）。
   - Windows 版附帶 VC++ 執行期 DLL（app-local），考試機不需安裝；Linux 需要 `libaio` / `libnuma`（`install-linux-deps.sh` 會裝）。
-- **執行區**：以 `;` 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令；支援 `DELIMITER`。輸出格式比照 mysql 命令列（`Query OK, 1 row affected`、`ERROR 1146 (42S02): …`）。查詢超過 60 秒自動中止，也可按「■ 停止」。
+- **執行區**：以 `;` 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令；**Tab 自動補字**（資料表、欄位、`別名.欄位`、SQL 關鍵字，多個符合時連按 Tab 輪流切換）；拖動輸入框上緣調整大小（雙擊恢復）；支援 `DELIMITER`。輸出格式比照 mysql 命令列（`Query OK, 1 row affected`、`ERROR 1146 (42S02): …`）。查詢超過 60 秒自動中止，也可按「■ 停止」。
 - **截圖**：點選一筆結果（或滑鼠移上去按「📷 截圖」），把 SQL 與結果畫成圖片，插入左側最後點選的作答區（寬度上限 600px）。在文件中點選圖片可刪除或縮放。
 - **重新匯入**：刪除所有資料庫並重新匯入題目 `.sql`（MySQL 若被弄停會重新啟動）。
 - **複製貼上**：左右兩邊互相複製貼上；外部剪貼簿、拖放一律封鎖。
@@ -172,6 +173,7 @@ dotnet test  tests/ByodKioskBrowser.Tests/ByodKioskBrowser.Tests.csproj   # 邏�
 
 ## 操作說明
 
+- **關閉分頁 / 刪除大題（程式設計、OOP）**：按 × 會跳出確認對話框（預設為取消，Enter / Esc 都是取消），避免誤刪程式碼。
 - **結束考試（程式設計）**：右上「結束並退出」→ 頂部列「確定」→ 存所有分頁至本場資料夾與 `logs/程式設計_<時間>/`，存完**自動關閉程式**。
 - **結束並退出（OOP）**：右上「結束並退出」→ 頂部列「確定」→ 另存至桌面 `OOP&DS_<日期>/` 後關閉程式。
 - **結束並退出（資料庫）**：同上，作答 `.docx` 存至桌面 `資料庫_<日期>/` 後關閉程式。

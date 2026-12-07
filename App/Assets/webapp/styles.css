@@ -493,3 +493,30 @@ body {
     font-size: 12px;
     line-height: 1.4;
 }
+
+/* 二次確認對話框（關閉分頁、刪除大題） */
+#confirm-overlay {
+    position: fixed; inset: 0; z-index: 10000;
+    background: rgba(0, 0, 0, .55);
+    display: flex; align-items: center; justify-content: center;
+}
+.confirm-box {
+    min-width: 300px; max-width: 80vw;
+    background: #252526; color: #ddd;
+    border: 1px solid #c5340f; border-radius: 6px;
+    padding: 18px 20px 14px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, .6);
+    font-family: "Segoe UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+}
+.confirm-title { font-size: 15px; font-weight: 600; margin-bottom: 8px; color: #fff; word-break: break-all; }
+.confirm-detail { font-size: 13px; color: #ffd580; margin-bottom: 16px; }
+.confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm-buttons button {
+    font-size: 13px; padding: 5px 16px; border-radius: 3px; cursor: pointer;
+    border: 1px solid #555; color: #fff; font-family: inherit;
+}
+.confirm-yes { background: #a1260d; border-color: #c5340f !important; }
+.confirm-yes:hover { background: #c5340f; }
+.confirm-no { background: #3a3d41; }
+.confirm-no:hover { background: #4a4d52; }
+.confirm-no:focus { outline: 2px solid #0e639c; }

@@ -117,6 +117,12 @@ public static class MySqlSelfTest
                 Log($"{(pass ? "OK  " : "FAIL")} {sql} → {detail}{preview}");
             }
 
+            // Tab 自動補字用的資料表與欄位
+            var schema = await service.GetSchemaAsync();
+            var schemaOk = schema.Count > 0 && (sqlPath != null || (schema.TryGetValue("order", out var cols) && cols.Count == 4));
+            if (!schemaOk) failed++;
+            Log($"{(schemaOk ? "OK  " : "FAIL")} 資料表清單：" + string.Join(", ", schema.Select(t => $"{t.Key}({t.Value.Count})")));
+
             // 重新匯入：資料還原
             await service.ImportAsync(sqlPath ?? tempSql!, "selftest");
             var again = await service.ExecuteAsync("SHOW TABLES;");

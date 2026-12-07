@@ -71,7 +71,11 @@ public partial class MainWindow
                 $"window.__insertImage && window.__insertImage({JsString(dataUrl)}, {(int)Math.Clamp(width, 50, 2000)})");
             _detector.Record(CheatingEventType.Info, "SQL 結果截圖已插入文件。");
         });
-        _sqlBridge.PageReady += () => Dispatcher.UIThread.Post(PushSqlStatus);
+        _sqlBridge.PageReady += () =>
+        {
+            Dispatcher.UIThread.Post(PushSqlStatus);
+            _ = Task.Run(PushSqlSchemaAsync);
+        };
         _sqlBridge.ExecuteRequested += (id, sql) => _ = Task.Run(() => ExecuteSqlAsync(id, sql));
         _sqlBridge.CancelRequested += () => _ = Task.Run(async () =>
         {
@@ -118,6 +122,7 @@ public partial class MainWindow
                 if (state is MySqlService.ServiceState.Ready or MySqlService.ServiceState.Failed)
                     _detector.Record(CheatingEventType.Info, "MySQL：" + message);
                 Dispatcher.UIThread.Post(PushSqlStatus);
+                if (state == MySqlService.ServiceState.Ready) _ = Task.Run(PushSqlSchemaAsync);
             };
         }
 
@@ -241,6 +246,17 @@ public partial class MainWindow
         }
         Dispatcher.UIThread.Post(() =>
             _editorBrowser?.ExecuteJavaScript($"window.__sqlResult && window.__sqlResult({JsString(id)}, {json})"));
+        // 執行的可能是 CREATE / ALTER / DROP / USE：更新 Tab 自動補字用的資料表與欄位
+        await PushSqlSchemaAsync();
+    }
+
+    /// <summary>把目前資料庫的資料表與欄位推給執行區（Tab 自動補字）。</summary>
+    private async Task PushSqlSchemaAsync()
+    {
+        if (_mysql == null) return;
+        var json = JsonSerializer.Serialize(await _mysql.GetSchemaAsync());
+        Dispatcher.UIThread.Post(() =>
+            _editorBrowser?.ExecuteJavaScript($"window.__sqlSchema && window.__sqlSchema({json})"));
     }
 
     private void PushSqlStatus()

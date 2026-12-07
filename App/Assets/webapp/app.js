@@ -245,7 +245,12 @@
                     x.className = 'block-close';
                     x.textContent = '×';
                     x.title = '刪除此大題（含所有分頁）';
-                    x.addEventListener('click', function(e) { e.stopPropagation(); deleteBlock(blk.id); });
+                    x.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        var n = tabs.filter(function(t) { return t.blockId === blk.id; }).length;
+                        confirmDialog('確定要刪除大題「' + blk.name + '」？', '其中的 ' + n + ' 個分頁（程式碼）會一起刪除，無法復原。', '刪除',
+                            function() { deleteBlock(blk.id); });
+                    });
                     el.appendChild(x);
                 }
                 blockListEl.appendChild(el);
@@ -330,7 +335,13 @@
                 close.className = "tab-close";
                 close.textContent = "×";
                 close.title = "關閉";
-                close.addEventListener("click", function (e) { e.stopPropagation(); closeTab(tab.id); });
+                close.addEventListener("click", function (e) {
+                    e.stopPropagation();
+                    var empty = !tab.model.getValue().trim();
+                    confirmDialog("確定要關閉「" + tab.name + "」？",
+                        empty ? "這個分頁是空的。" : "分頁裡的程式碼會被刪除，無法復原。", "關閉",
+                        function () { closeTab(tab.id); });
+                });
 
                 el.appendChild(name);
                 el.appendChild(close);
@@ -364,6 +375,51 @@
             tabs.push(tab);
             activateTab(id);
             return tab;
+        }
+
+        // 二次確認（關閉分頁、刪除大題）：頁面內的對話框，取消為預設（Enter / Esc 都是取消）
+        function confirmDialog(title, detail, okText, onYes) {
+            var old = document.getElementById("confirm-overlay");
+            if (old) { old.remove(); }
+            var overlay = document.createElement("div");
+            overlay.id = "confirm-overlay";
+            var box = document.createElement("div");
+            box.className = "confirm-box";
+            var h = document.createElement("div");
+            h.className = "confirm-title";
+            h.textContent = title;
+            var p = document.createElement("div");
+            p.className = "confirm-detail";
+            p.textContent = detail;
+            var row = document.createElement("div");
+            row.className = "confirm-buttons";
+            var yes = document.createElement("button");
+            yes.className = "confirm-yes";
+            yes.textContent = okText;
+            var no = document.createElement("button");
+            no.className = "confirm-no";
+            no.textContent = "取消";
+            row.appendChild(yes);
+            row.appendChild(no);
+            box.appendChild(h);
+            box.appendChild(p);
+            box.appendChild(row);
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            function done(ok) {
+                overlay.remove();
+                document.removeEventListener("keydown", onKey, true);
+                if (ok) { onYes(); }
+                if (typeof editor !== "undefined" && editor) { editor.focus(); }
+            }
+            function onKey(e) {
+                if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); done(false); }
+            }
+            yes.addEventListener("click", function () { done(true); });
+            no.addEventListener("click", function () { done(false); });
+            overlay.addEventListener("mousedown", function (e) { if (e.target === overlay) { done(false); } });
+            document.addEventListener("keydown", onKey, true);
+            no.focus();
         }
 
         function closeTab(id) {

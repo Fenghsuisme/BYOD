@@ -46,8 +46,16 @@ jobs:
             "https://github.com/skeeto/w64devkit/releases/download/v$W64DEVKIT_VERSION/w64devkit-x64-$W64DEVKIT_VERSION.7z.exe"
           7z x -y -opublish w64devkit.7z.exe > /dev/null
           test -x publish/w64devkit/bin/g++.exe
-          cp Scripts/windows/*.cmd publish/
+          cp Scripts/windows/*.cmd Scripts/windows/update.ps1 publish/
           cp pdf-id.txt db-id.txt publish/
+
+      - name: 檢查更新腳本語法
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\publish\update.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Output "::error::update.ps1：$($_.Message)（第 $($_.Extent.StartLineNumber) 行）" }; exit 1 }
+          Write-Output 'update.ps1 語法正確'
 
       - name: 附上 MySQL 8.0（資料庫模式）與 VC++ 執行期
         run: |
@@ -140,4 +148,6 @@ jobs:
               --title "Windows x64（最新）" \
               --notes "自動建置。下載 byod-windows-x64.zip 解壓即可使用。"
           gh release upload windows-latest byod-windows-x64.zip --clobber
-          gh release edit windows-latest --notes "自動建置自 ${GITHUB_SHA}。下載 byod-windows-x64.zip，解壓後雙擊「程式設計.cmd」、「OOP資料結構.cmd」或「資料庫.cmd」。"
+          # 版本檔放在壓縮檔之後上傳：「更新.cmd」先比對它，看到新版本時壓縮檔一定已經是新的
+          gh release upload windows-latest BYOD-Exam/BUILD_COMMIT --clobber
+          gh release edit windows-latest --notes "自動建置自 ${GITHUB_SHA}。下載 byod-windows-x64.zip，解壓後雙擊「程式設計.cmd」、「OOP資料結構.cmd」或「資料庫.cmd」；之後雙擊「更新.cmd」即可更新到最新版。"

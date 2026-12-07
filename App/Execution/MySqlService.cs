@@ -308,7 +308,42 @@ public sealed class MySqlService : IDisposable
         return result;
     }
 
-    private static readonly Regex SourceCommand = new(@"^\s*(source|\\\.)\s", RegexOptions.IgnoreCase);
+    /// <summary>
+    /// 目前資料庫的資料表與欄位（給執行區 Tab 自動補字用）：{ 資料表: [欄位…] }。
+    /// 取不到（未就緒、查詢失敗）時回傳空的清單，不影響作答。
+    /// </summary>
+    public async Task<Dictionary<string, List<string>>> GetSchemaAsync()
+    {
+        var schema = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (!await _lock.WaitAsync(TimeSpan.FromSeconds(5))) return schema;
+        try
+        {
+            if (State != ServiceState.Ready) return schema;
+            if (_session == null || _session.State != System.Data.ConnectionState.Open)
+                await OpenSessionAsync(CancellationToken.None);
+            await using var cmd = new MySqlCommand(
+                "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS " +
+                "WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION", _session) { CommandTimeout = 5 };
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var table = reader.GetString(0);
+                if (!schema.TryGetValue(table, out var columns)) schema[table] = columns = new List<string>();
+                columns.Add(reader.GetString(1));
+            }
+        }
+        catch (Exception ex) when (ex is MySqlException or InvalidOperationException or TimeoutException)
+        {
+            Console.WriteLine("[BYOD-mysql] 讀取資料表清單失敗：" + ex.Message);
+        }
+        finally
+        {
+            _lock.Release();
+        }
+        return schema;
+    }
+
+    private static readonly Regex SourceCommand =new(@"^\s*(source|\\\.)\s", RegexOptions.IgnoreCase);
     private static readonly Regex ExitCommand = new(@"^\s*(exit|quit|\\q)\s*$", RegexOptions.IgnoreCase);
     private static readonly Regex UseCommand = new(@"^\s*use\s+`?([^`\s;]+)`?\s*$", RegexOptions.IgnoreCase);
 

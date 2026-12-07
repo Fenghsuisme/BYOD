@@ -10,12 +10,17 @@ namespace ByodKioskBrowser;
 /// 程式結束（含被強制結束）時由系統自動移除，零殘留。
 /// Ctrl+Alt+Del 與 Win+L 由系統保護、無法攔截，改由失焦偵測記錄。
 /// 掛鉤必須安裝在有訊息迴圈的執行緒（Avalonia UI 執行緒）。
+/// Win 鍵被攔下會連帶擋掉 Win+空白鍵（Windows 切換輸入法），且工作列的輸入法圖示被全螢幕視窗蓋住，
+/// 因此偵測到 Win+空白鍵時由本程式代為切換到下一個輸入法（只對本程式的焦點視窗送出切換要求，不改系統設定）。
 /// </summary>
 internal sealed class WindowsKeyboardLock : IDisposable
 {
     private const int WhKeyboardLl = 13;
     private const int WmKeyDown = 0x0100;
     private const int WmSysKeyDown = 0x0104;
+    private const int VkSpace = 0x20;
+    private const int WmInputLangChangeRequest = 0x0050;
+    private static readonly IntPtr HklNext = (IntPtr)1;
     private const int LlkhfAltDown = 0x20;
 
     private const int VkTab = 0x09;
@@ -51,6 +56,35 @@ internal sealed class WindowsKeyboardLock : IDisposable
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int CbSize;
+        public int Flags;
+        public IntPtr HwndActive;
+        public IntPtr HwndFocus;
+        public IntPtr HwndCapture;
+        public IntPtr HwndMenuOwner;
+        public IntPtr HwndMoveSize;
+        public IntPtr HwndCaret;
+        public Rect RcCaret;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
@@ -58,6 +92,7 @@ internal sealed class WindowsKeyboardLock : IDisposable
     private readonly LowLevelKeyboardProc _proc;
     private readonly Action<string> _onBlocked;
     private IntPtr _hook;
+    private bool _winDown;   // Win 鍵被攔下，系統不知道它按著，自己記錄
 
     public WindowsKeyboardLock(Action<string> onBlocked)
     {
@@ -83,6 +118,17 @@ internal sealed class WindowsKeyboardLock : IDisposable
         {
             var msg = (int)wParam;
             var info = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
+            var down = msg is WmKeyDown or WmSysKeyDown;
+            if (info.VkCode is VkLWin or VkRWin)
+            {
+                _winDown = down;
+            }
+            else if (info.VkCode == VkSpace && _winDown)
+            {
+                // Win+空白鍵：代為切換輸入法（放開事件一併吃掉）
+                if (down) SwitchInputMethod();
+                return (IntPtr)1;
+            }
             var blocked = Describe(info);
             if (blocked != null)
             {
@@ -113,6 +159,26 @@ internal sealed class WindowsKeyboardLock : IDisposable
             VkF4 when alt => "Alt+F4",
             _ => null
         };
+    }
+
+    /// <summary>要求目前焦點視窗（本程式的瀏覽器）切到下一個已安裝的輸入法。</summary>
+    private static void SwitchInputMethod()
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return;
+            GetWindowThreadProcessId(fg, out var pid);
+            if (pid != (uint)Environment.ProcessId) return;   // 只處理本程式的視窗
+            var info = new GuiThreadInfo { CbSize = Marshal.SizeOf<GuiThreadInfo>() };
+            // 0 = 前景輸入佇列：CEF 瀏覽器子視窗與主視窗共用，取得的是真正有鍵盤焦點的視窗
+            var target = GetGUIThreadInfo(0, ref info) && info.HwndFocus != IntPtr.Zero ? info.HwndFocus : fg;
+            PostMessage(target, WmInputLangChangeRequest, IntPtr.Zero, HklNext);
+        }
+        catch
+        {
+            // 切換失敗不影響考試
+        }
     }
 
     public void Dispose()

@@ -43,11 +43,23 @@
         #input-wrap { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px;
             border-top: 1px solid #3e3e42; background: #1b1b1c; }
         #input-wrap .prompt { font-family: var(--mono); font-size: 14px; line-height: 20px; padding-top: 4px; }
-        /* 預設 5 行高，隨換行長高，最多半個畫面（再多就捲動）*/
-        #sql { flex: 1 1 auto; resize: none; min-height: 110px; max-height: 50vh; box-sizing: border-box; background: #1e1e1e; color: #d4d4d4;
+        /* 預設 5 行高，隨換行長高；拖動上緣把手可自訂高度（最多 85% 畫面，再多就捲動）*/
+        #sql { flex: 1 1 auto; resize: none; min-height: 60px; max-height: 85vh; box-sizing: border-box; background: #1e1e1e; color: #d4d4d4;
             border: 1px solid #3e3e42; border-radius: 3px; padding: 4px 6px; font-family: var(--mono); font-size: 14px;
             line-height: 20px; outline: none; }
         #sql:focus { border-color: #0e639c; }
+        /* 輸入框上緣的拖拉把手：上下拖動調整輸入框高度 */
+        #grip { flex: 0 0 auto; height: 7px; cursor: row-resize; background: #2d2d30; border-top: 1px solid #3e3e42;
+            display: flex; align-items: center; justify-content: center; touch-action: none; }
+        #grip::before { content: ""; width: 40px; height: 3px; border-radius: 2px; background: #5a5a5e; }
+        #grip:hover, #grip.drag { background: #0e639c; }
+        #grip:hover::before, #grip.drag::before { background: #cfe8ff; }
+        /* Tab 自動補字的候選清單 */
+        #complete { display: none; flex: 0 0 auto; padding: 3px 10px 3px 70px; background: #252526; border-top: 1px solid #3e3e42;
+            font-family: var(--mono); font-size: 13px; color: #9cdcfe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #complete span { margin-right: 14px; }
+        #complete span.cur { color: #1e1e1e; background: #9cdcfe; border-radius: 2px; padding: 0 3px; }
+        #complete .more { color: #808080; }
         #sql:disabled { opacity: .6; }
     </style>
 </head>
@@ -56,7 +68,6 @@
         <button id="run" class="primary" title="執行（Enter：以分號結尾時執行；Ctrl+Enter：直接執行）" disabled>▶ 執行</button>
         <button id="stop" class="danger" title="中止正在執行的查詢" disabled>■ 停止</button>
         <button id="shot" title="把選取的執行結果（預設為最後一筆）截圖，插入左側文件的游標處">📷 截圖到文件</button>
-        <button id="tables" title="列出目前資料庫的資料表（SHOW TABLES）" disabled>資料表</button>
         <button id="clear" title="清除畫面（不影響資料庫）">清除畫面</button>
         <button id="reimport" title="把資料庫還原成題目原始資料">⟳ 重新匯入</button>
         <span id="confirm">還原資料庫？所有修改都會消失
@@ -67,9 +78,12 @@
         <div class="hint">
             這裡是 MySQL 8.0，題目資料已自動匯入（不需要 CREATE DATABASE / USE / SOURCE）。<br>
             以分號 <b>;</b> 結尾按 Enter 執行，Shift+Enter 換行，Ctrl+Enter 直接執行，↑ / ↓ 叫出先前的指令。<br>
+            按 <b>Tab</b> 自動補上資料表、欄位名稱與 SQL 關鍵字（多個符合時再按 Tab 輪流切換）；拖動輸入框上緣可調整大小。<br>
             點選一筆結果再按「📷 截圖到文件」，截圖會插入左側文件的游標處。
         </div>
     </div>
+    <div id="grip" title="上下拖動調整輸入框大小（雙擊恢復預設）"></div>
+    <div id="complete"></div>
     <div id="input-wrap">
         <span class="prompt">mysql&gt;</span>
         <textarea id="sql" rows="5" spellcheck="false" autocomplete="off" disabled placeholder="MySQL 啟動中…"></textarea>
@@ -86,7 +100,6 @@
         var statusEl = document.getElementById("status");
         var runBtn = document.getElementById("run");
         var stopBtn = document.getElementById("stop");
-        var tablesBtn = document.getElementById("tables");
         var blocks = [];             // { sql, items, el }
         var selected = null;
         var history = [], histPos = 0, draft = "";
@@ -108,7 +121,6 @@
         function updateControls() {
             input.disabled = !ready || busy;
             runBtn.disabled = !ready || busy;
-            tablesBtn.disabled = !ready || busy;
             stopBtn.disabled = !busy;
             input.placeholder = ready ? "" : (busy ? "執行中…" : "MySQL 準備中…");
         }
@@ -135,6 +147,7 @@
         function run(text) {
             var sqlText = (text == null ? input.value : text).trim();
             if (!sqlText || !ready || busy) { return; }
+            hideList();
             if (text == null) {
                 if (history[history.length - 1] !== sqlText) { history.push(sqlText); }
                 histPos = history.length;
@@ -165,6 +178,17 @@
             updateControls();
             input.focus();
         };
+
+        // ── 從結果區複製：去掉行首的提示字（mysql> / ->），貼回輸入框才能直接執行 ──
+        // （提示字雖設 user-select: none，Chromium 跨行選取時仍會帶進複製內容）
+        document.addEventListener("copy", function (e) {
+            var s = window.getSelection();
+            if (!s || s.isCollapsed || !s.rangeCount || !out.contains(s.getRangeAt(0).commonAncestorContainer)) { return; }
+            var text = s.toString().replace(/^[ \t]*(mysql>|->)[ \t]?/gm, "");
+            if (!e.clipboardData) { return; }
+            e.clipboardData.setData("text/plain", text);
+            e.preventDefault();
+        });
 
         // ── 顯示 ──
         function flat(items) {
@@ -420,17 +444,156 @@
             }
             return endsWithDelim;
         }
+        var DEFAULT_HEIGHT = 110;
+        var userHeight = DEFAULT_HEIGHT;   // 使用者拖拉設定的高度（內容更多時自動長高）
         function autoGrow() {
-            input.style.height = "auto";   // 先縮回 CSS 的最小高度，再依內容長高
-            input.style.height = Math.min(input.scrollHeight + 2, window.innerHeight * 0.5) + "px";
+            var max = window.innerHeight * 0.85;
+            input.style.height = "auto";   // 先縮回最小高度，再依內容長高
+            input.style.height = Math.min(Math.max(userHeight, input.scrollHeight + 2), max) + "px";
+        }
+
+        // ── 拖拉輸入框上緣調整大小 ──
+        var grip = document.getElementById("grip");
+        grip.addEventListener("pointerdown", function (e) {
+            e.preventDefault();
+            grip.setPointerCapture(e.pointerId);
+            grip.classList.add("drag");
+            var startY = e.clientY, startH = input.offsetHeight;
+            function move(ev) {
+                userHeight = Math.max(40, Math.min(startH + (startY - ev.clientY), window.innerHeight * 0.85));
+                input.style.height = userHeight + "px";
+            }
+            function up() {
+                grip.classList.remove("drag");
+                grip.removeEventListener("pointermove", move);
+                grip.removeEventListener("pointerup", up);
+                grip.removeEventListener("pointercancel", up);
+                userHeight = input.offsetHeight;
+                autoGrow();
+                input.focus();
+            }
+            grip.addEventListener("pointermove", move);
+            grip.addEventListener("pointerup", up);
+            grip.addEventListener("pointercancel", up);
+        });
+        grip.addEventListener("dblclick", function () { userHeight = DEFAULT_HEIGHT; autoGrow(); input.focus(); });
+
+        // ── Tab 自動補字：資料表、欄位（由 C# 推送）與 SQL 關鍵字 ──
+        var schema = {};            // { 資料表: [欄位…] }
+        window.__sqlSchema = function (s) { schema = s || {}; };
+        var KEYWORDS = ("SELECT FROM WHERE GROUP BY ORDER HAVING LIMIT OFFSET JOIN INNER LEFT RIGHT OUTER CROSS NATURAL ON USING AS AND OR NOT " +
+            "IN EXISTS BETWEEN LIKE IS NULL DISTINCT ALL ANY SOME UNION ASC DESC CASE WHEN THEN ELSE END WITH " +
+            "COUNT SUM AVG MIN MAX ROUND IFNULL COALESCE CONCAT SUBSTRING LENGTH UPPER LOWER TRIM " +
+            "YEAR MONTH DAY NOW CURDATE DATEDIFF DATE_FORMAT STR_TO_DATE " +
+            "INSERT INTO VALUES UPDATE SET DELETE TRUNCATE CREATE ALTER DROP RENAME TABLE VIEW INDEX DATABASE COLUMN ADD MODIFY CHANGE " +
+            "PRIMARY FOREIGN KEY REFERENCES UNIQUE DEFAULT CHECK CONSTRAINT AUTO_INCREMENT CASCADE " +
+            "INT INTEGER SMALLINT BIGINT DECIMAL NUMERIC FLOAT DOUBLE CHAR VARCHAR TEXT DATE DATETIME TIME " +
+            "SHOW TABLES DATABASES COLUMNS DESCRIBE USE EXPLAIN").split(" ");
+        var comp = null;            // 連按 Tab 輪流切換：{ start, list, index }
+        var completeEl = document.getElementById("complete");
+
+        function aliasMap(text) {
+            // FROM / JOIN 後面的「資料表 [AS] 別名」→ { 別名: 資料表 }
+            var map = {}, re = /\b(?:from|join|update|into)\s+`?([A-Za-z0-9_$]+)`?(?:\s+(?:as\s+)?([A-Za-z_][A-Za-z0-9_$]*))?/gi, m;
+            var reserved = /^(where|on|using|join|inner|left|right|outer|cross|natural|group|order|limit|set|values|having|union|select)$/i;
+            while ((m = re.exec(text))) {
+                map[m[1].toLowerCase()] = m[1];
+                if (m[2] && !reserved.test(m[2])) { map[m[2].toLowerCase()] = m[1]; }
+            }
+            return map;
+        }
+        function tableColumns(name) {
+            for (var t in schema) { if (t.toLowerCase() === name.toLowerCase()) { return schema[t]; } }
+            return null;
+        }
+        function candidates(prefix, qualifier) {
+            var seen = {}, list = [];
+            function add(w) { var k = w.toLowerCase(); if (!seen[k] && k.indexOf(prefix.toLowerCase()) === 0) { seen[k] = 1; list.push(w); } }
+            if (qualifier !== null) {
+                var table = aliasMap(input.value)[qualifier.toLowerCase()] || qualifier;
+                var cols = tableColumns(table);
+                if (cols) { cols.forEach(add); }
+                else { Object.keys(schema).forEach(function (t) { schema[t].forEach(add); }); }   // 認不出別名：列出所有欄位
+                return list;
+            }
+            var tables = Object.keys(schema);
+            tables.forEach(add);
+            tables.forEach(function (t) { schema[t].forEach(add); });
+            var lower = prefix && prefix === prefix.toLowerCase();
+            KEYWORDS.forEach(function (k) { add(lower ? k.toLowerCase() : k); });
+            return list;
+        }
+        function commonPrefix(list) {
+            var p = list[0];
+            list.forEach(function (w) {
+                var i = 0;
+                while (i < p.length && i < w.length && p[i].toLowerCase() === w[i].toLowerCase()) { i++; }
+                p = p.slice(0, i);
+            });
+            return p;
+        }
+        function showList(list, cur) {
+            completeEl.innerHTML = "";
+            list.slice(0, 30).forEach(function (w, i) {
+                var s = document.createElement("span");
+                s.textContent = w;
+                if (i === cur) { s.className = "cur"; }
+                completeEl.appendChild(s);
+            });
+            if (list.length > 30) {
+                var more = document.createElement("span");
+                more.className = "more";
+                more.textContent = "…還有 " + (list.length - 30) + " 個";
+                completeEl.appendChild(more);
+            }
+            completeEl.style.display = "block";
+        }
+        function remember() { if (comp) { comp.value = input.value; comp.caret = input.selectionStart; } }
+        function hideList() { comp = null; completeEl.style.display = "none"; }
+        function replaceBefore(start, word) {
+            input.setSelectionRange(start, input.selectionEnd);
+            document.execCommand("insertText", false, word);   // 用 insertText：可以 Ctrl+Z 復原
+        }
+        function tabComplete(back) {
+            // 連按 Tab（中間沒有改過內容、沒移動游標）：輪流切換候選
+            if (comp && comp.value === input.value && comp.caret === input.selectionStart) {
+                comp.index = (comp.index + (back ? -1 : 1) + comp.list.length) % comp.list.length;
+                replaceBefore(comp.start, comp.list[comp.index]);
+                remember();
+                showList(comp.list, comp.index);
+                return;
+            }
+            hideList();
+            var before = input.value.slice(0, input.selectionStart);
+            var m = /(?:`?([A-Za-z0-9_$]+)`?\.)?`?([A-Za-z0-9_$]*)$/.exec(before);
+            var qualifier = m && m[1] !== undefined ? m[1] : null;
+            var prefix = m ? m[2] : "";
+            if (!prefix && qualifier === null) { document.execCommand("insertText", false, "  "); return; }   // 沒有字可補：縮排
+            var start = input.selectionStart - prefix.length;
+            var list = candidates(prefix, qualifier);
+            if (list.length === 0) { setStatus("沒有符合「" + prefix + "」的資料表、欄位或關鍵字"); return; }
+            if (list.length === 1) { replaceBefore(start, list[0]); hideList(); return; }
+            var lcp = commonPrefix(list);
+            if (lcp.length > prefix.length) {
+                replaceBefore(start, lcp);   // 先補到共同的部分
+                showList(list, -1);
+                return;
+            }
+            comp = { start: start, list: list, index: 0 };
+            replaceBefore(start, list[0]);
+            remember();
+            showList(list, 0);
         }
         input.addEventListener("input", autoGrow);
+        input.addEventListener("blur", function () { hideList(); });
         window.addEventListener("resize", autoGrow);
         input.addEventListener("keydown", function (e) {
             if (e.isComposing) { return; }
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); return; }
             if (e.key === "Enter" && !e.shiftKey && isComplete(input.value)) { e.preventDefault(); run(); return; }
-            if (e.key === "Tab") { e.preventDefault(); document.execCommand("insertText", false, "  "); return; }
+            if (e.key === "Tab") { e.preventDefault(); tabComplete(e.shiftKey); return; }
+            if (e.key === "Escape" && completeEl.style.display !== "none") { e.preventDefault(); hideList(); return; }
+            if (!/^(Shift|Control|Alt|Meta)$/.test(e.key)) { hideList(); }
             var before = input.value.slice(0, input.selectionStart);
             var after = input.value.slice(input.selectionEnd);
             if (e.key === "ArrowUp" && before.indexOf("\n") < 0 && histPos > 0) {
@@ -450,7 +613,6 @@
         runBtn.addEventListener("click", function () { run(); });
         stopBtn.addEventListener("click", function () { call("cancel"); setStatus("正在中止查詢…"); });
         document.getElementById("shot").addEventListener("click", function () { screenshot(null); });
-        tablesBtn.addEventListener("click", function () { run("SHOW TABLES;"); });
         document.getElementById("clear").addEventListener("click", function () {
             blocks = []; selected = null; out.innerHTML = ""; input.focus();
         });
