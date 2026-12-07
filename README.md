@@ -41,9 +41,16 @@ BYOD/
 │   ├── Browser/
 │   │   ├── SecurityHandlers.cs       # 導航白名單 / 擋彈窗 / 禁右鍵 / 封鎖快速鍵
 │   │   ├── LocalAssetSchemeHandlerFactory.cs  # app:// 提供本地 Monaco 資源
-│   │   └── EditorBridge.cs           # 編輯器 JS ↔ C# 橋接
+│   │   ├── EditorBridge.cs           # 編輯器 JS ↔ C# 橋接
+│   │   └── SqlBridge.cs              # 資料庫模式 SQL 頁 ↔ C#（截圖 / SQL 紀錄 / 重新下載）
+│   ├── MainWindow.Database.cs        # 資料庫模式：下載 docx/db、截圖插入、繳交 .docx
+│   ├── Execution/
+│   │   ├── DriveService.cs           # 由公開 Drive 資料夾 / 檔案下載題目（PDF / docx / db）
+│   │   └── DocxExporter.cs           # 作答 HTML → 原生 .docx
 │   └── Assets/webapp/                # 本地 Monaco 網頁層
 │       ├── index.html / app.js / styles.css
+│       ├── docx.html / sql.html       # 資料庫模式：左 Word 題目編輯、右 SQL 執行區
+│       ├── dbtools/                   # ← mammoth.js / sql.js（fetch-dbtools.sh 下載）
 │       └── vs/                        # ← 需放入 Monaco min/vs（見下方）
 ├── Core/                             # 可攜邏輯層（net8.0，無 UI）
 │   ├── Interfaces/ Models/ Services/  # 白名單、事件偵測、模型
@@ -56,7 +63,8 @@ BYOD/
     ├── check-exam.sh                  # 複製機健康檢查
     ├── install-linux-deps.sh          # 安裝 CEF 系統函式庫 + g++
     ├── install-shortcut.sh            # 建立桌面 EXAM 圖示
-    └── fetch-monaco.sh                # 下載並佈署 Monaco
+    ├── fetch-monaco.sh                # 下載並佈署 Monaco
+    └── fetch-dbtools.sh               # 下載並佈署 mammoth.js / sql.js（資料庫模式）
 ```
 
 ## 部署：Windows（免安裝，建議）
@@ -64,9 +72,9 @@ BYOD/
 教室 Windows 電腦直接執行，不動系統、不需系統管理員權限、不需安裝任何東西。
 
 1. 從 Release [`windows-latest`](https://github.com/Fenghsuisme/BYOD/releases/tag/windows-latest) 下載 `byod-windows-x64.zip`（每次推到 main 由 `.github/workflows/release-windows.yml` 自動重建，打包前會在 Windows 上實測編譯器與啟動）。
-2. 解壓，得到 `BYOD-Exam/` 資料夾；OOP 場先編輯其中的 `pdf-id.txt`。
+2. 解壓，得到 `BYOD-Exam/` 資料夾；OOP 場先編輯其中的 `pdf-id.txt`，資料庫場先編輯 `db-id.txt`。
 3. 把 `BYOD-Exam/` 複製到每台電腦（桌面或任一可寫入的位置）。**經由 USB 隨身碟（exFAT / FAT32）複製**可去除「從網路下載」標記，避免每台都跳 SmartScreen 警告。
-4. 考試時雙擊 `程式設計.cmd` 或 `OOP資料結構.cmd`。
+4. 考試時雙擊 `程式設計.cmd`、`OOP資料結構.cmd` 或 `資料庫.cmd`。
 
 - 內附免安裝 C/C++ 編譯器 `w64devkit/`，學生程式以 `-static` 連結。
 - 考試中於程式內攔截 Win 鍵、Alt+Tab、Alt+Esc、Ctrl+Esc、Ctrl+Shift+Esc、Alt+F4（低階鍵盤掛鉤，程式結束即失效、零殘留）；Ctrl+Alt+Del、Win+L 無法攔截，由失焦偵測記錄。
@@ -140,10 +148,24 @@ dotnet test  tests/ByodKioskBrowser.Tests/ByodKioskBrowser.Tests.csproj   # 邏�
 | 結構化 JSON 事件日誌 | `CheatingDetector` → `exams/<日期>/events.json` |
 | 零系統破壞 / 零殘留 | asInvoker manifest + CEF 快取導向 TEMP，關閉時 `CefRuntime.Shutdown()` + 刪除 |
 
+## 資料庫模式
+
+左半邊是 Drive 上的 Word 題目檔（可直接編輯作答），右半邊是只接受 SQL 的執行區（SQLite）。
+
+- **題目來源**：`db-id.txt` 填一個公開的 Drive **資料夾**連結，資料夾內放一個 `.docx`（上傳 Word 檔本身，不要轉成 Google 文件）與一個 SQLite `.db`。
+- **SQL 執行區**：以 sql.js（WebAssembly）在記憶體中執行，不寫入硬碟；`ATTACH` 也碰不到本機檔案。以 `;` 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令。
+- **截圖**：點選一筆結果（或滑鼠移上去按「📷 截圖」），把 SQL 與結果畫成圖片，插入左側文件的游標處（寬度上限 600px）。在文件中點選圖片可刪除或縮放。
+- **重新匯入**：把資料庫還原為題目原始 `.db`（下載失敗時也會自動重新下載）。
+- **複製貼上**：左右兩邊互相複製貼上；外部剪貼簿、拖放一律封鎖。
+- **繳交**：「結束並退出」→ 文件轉成 `.docx`，存到桌面 `資料庫_<日期>/<題目檔名>_作答.docx`，再用 Moodle 上傳。SHA-256 記在 `events.json`。
+- **紀錄**：本場資料夾另有 `sql_history.sql`（每段執行過的 SQL，即時寫入）與 `作答_自動備份.html`（當機時可救回作答）。
+- **格式限制**：題目 docx 以 mammoth.js 轉換，保留標題、粗斜體、清單、表格、圖片；字型、顏色、對齊、頁首頁尾不保留。
+
 ## 操作說明
 
 - **結束考試（程式設計）**：右上「結束並退出」→ 頂部列「確定」→ 存所有分頁至本場資料夾與 `logs/程式設計_<時間>/`，存完**自動關閉程式**。
 - **結束並退出（OOP）**：右上「結束並退出」→ 頂部列「確定」→ 另存至桌面 `OOP&DS_<日期>/` 後關閉程式。
+- **結束並退出（資料庫）**：同上，作答 `.docx` 存至桌面 `資料庫_<日期>/` 後關閉程式。
 - **監考人員離開**：`Ctrl + Alt + Shift + Q`（存檔、導出日誌後關閉）。
 - 其他關閉方式會被攔截，維持 Kiosk 封閉狀態。
 - 每場考試輸出於 `exams/<類別>_<日期時間>/`：`events.jsonl`/`events.json`（紀錄）與 `files/`（各分頁）。

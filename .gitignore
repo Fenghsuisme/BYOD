@@ -25,3 +25,6 @@ dist/
 
 # pdf.js 本地資源（由 fetch-pdfjs.sh 取得）
 App/Assets/webapp/pdfjs/
+
+# 資料庫模式前端函式庫（由 fetch-dbtools.sh 取得）
+App/Assets/webapp/dbtools/

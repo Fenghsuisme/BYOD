@@ -31,10 +31,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Fetch Monaco / pdf.js
+      - name: Fetch Monaco / pdf.js / mammoth / sql.js
         run: |
           ./Scripts/fetch-monaco.sh
           ./Scripts/fetch-pdfjs.sh
+          ./Scripts/fetch-dbtools.sh
 
       - name: Publish (self-contained，考試機不需 .NET)
         run: dotnet publish App/ByodKioskBrowser.App.csproj -c Release -r win-x64 --self-contained true -o publish
@@ -46,7 +47,7 @@ jobs:
           7z x -y -opublish w64devkit.7z.exe > /dev/null
           test -x publish/w64devkit/bin/g++.exe
           cp Scripts/windows/*.cmd publish/
-          cp pdf-id.txt publish/
+          cp pdf-id.txt db-id.txt publish/
 
       - name: Trim
         run: |
@@ -116,4 +117,4 @@ jobs:
               --title "Windows x64（最新）" \
               --notes "自動建置。下載 byod-windows-x64.zip 解壓即可使用。"
           gh release upload windows-latest byod-windows-x64.zip --clobber
-          gh release edit windows-latest --notes "自動建置自 ${GITHUB_SHA}。下載 byod-windows-x64.zip，解壓後雙擊「程式設計.cmd」或「OOP資料結構.cmd」。"
+          gh release edit windows-latest --notes "自動建置自 ${GITHUB_SHA}。下載 byod-windows-x64.zip，解壓後雙擊「程式設計.cmd」、「OOP資料結構.cmd」或「資料庫.cmd」。"

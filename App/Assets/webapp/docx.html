@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <!-- img-src 不含外部網址：文件裡的圖片只能是內嵌 data:（題目原圖 / SQL 截圖），也避免借圖片連外 -->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';" />
+    <title>作答文件</title>
+    <style>
+        html, body { height: 100%; margin: 0; }
+        body { background: #6b6e72; font-family: "Segoe UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+            display: flex; flex-direction: column; }
+        #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+            padding: 4px 8px; background: #252526; border-bottom: 1px solid #3e3e42; color: #ddd; font-size: 13px; }
+        #bar button, #bar select { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 3px;
+            padding: 3px 8px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 28px; }
+        #bar button:hover { background: #4a4d52; }
+        #bar button:disabled { opacity: .4; cursor: default; }
+        #bar .sep { width: 1px; height: 20px; background: #555; margin: 0 4px; }
+        #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; }
+        #scroller { flex: 1 1 auto; overflow: auto; padding: 16px 0 40px; }
+        #doc { box-sizing: border-box; width: 794px; max-width: calc(100% - 24px); min-height: 1000px; margin: 0 auto;
+            background: #fff; color: #111; padding: 56px 64px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
+            font-size: 16px; line-height: 1.6; outline: none; word-wrap: break-word; }
+        #doc:empty::before { content: attr(data-placeholder); color: #888; }
+        #doc h1 { font-size: 24px; } #doc h2 { font-size: 20px; } #doc h3 { font-size: 17px; }
+        #doc p { margin: 0 0 8px; }
+        #doc table { border-collapse: collapse; margin: 8px 0; }
+        #doc td, #doc th { border: 1px solid #888; padding: 4px 8px; vertical-align: top; }
+        #doc img { max-width: 100%; height: auto; cursor: pointer; }
+        #doc img.sel { outline: 3px solid #1e88e5; }
+        #msg { padding: 40px; text-align: center; color: #666; }
+    </style>
+</head>
+<body>
+    <div id="bar">
+        <button data-cmd="undo" title="復原（Ctrl+Z）">↶</button>
+        <button data-cmd="redo" title="重做（Ctrl+Y）">↷</button>
+        <span class="sep"></span>
+        <select id="block" title="段落樣式">
+            <option value="p">內文</option>
+            <option value="h1">標題 1</option>
+            <option value="h2">標題 2</option>
+            <option value="h3">標題 3</option>
+        </select>
+        <button data-cmd="bold" title="粗體（Ctrl+B）"><b>B</b></button>
+        <button data-cmd="italic" title="斜體（Ctrl+I）"><i>I</i></button>
+        <button data-cmd="underline" title="底線（Ctrl+U）"><u>U</u></button>
+        <button data-cmd="insertUnorderedList" title="項目符號">• 清單</button>
+        <button data-cmd="insertOrderedList" title="編號">1. 清單</button>
+        <span class="sep"></span>
+        <button id="img-small" title="縮小選取的圖片" disabled>圖 −</button>
+        <button id="img-big" title="放大選取的圖片" disabled>圖 ＋</button>
+        <span id="status">正在載入題目…</span>
+    </div>
+    <div id="scroller">
+        <div id="doc" contenteditable="false" spellcheck="false"
+             data-placeholder="（題目為空白文件）"><div id="msg">正在下載題目 Word 檔…</div></div>
+    </div>
+
+    <script src="dbtools/mammoth.browser.min.js"></script>
+    <script>
+    (function () {
+        "use strict";
+        var MAX_IMG_WIDTH = 600;        // 匯出 .docx 時圖片寬度上限（px ≈ A4 版心寬）
+        var doc = document.getElementById("doc");
+        var statusEl = document.getElementById("status");
+        var loaded = false;
+        var lastRange = null;           // 文件內最後的游標位置（截圖插入點）
+        var selectedImg = null;
+
+        function bridge() { return window.hostBridge || null; }
+        function log(msg) { try { var b = bridge(); if (b && b.log) { b.log(msg); } } catch (e) { } }
+        function setStatus(t) { statusEl.textContent = t; }
+
+        // ── 載入題目 .docx（C# 由 Drive 下載後以 app://local/exam.docx 提供；未完成時 404，持續重試）──
+        var tries = 0;
+        function load() {
+            tries++;
+            if (typeof mammoth === "undefined") {
+                document.getElementById("msg").textContent = "找不到 mammoth.js（請執行 Scripts/fetch-dbtools.sh 佈署）。";
+                setStatus("載入失敗");
+                return;
+            }
+            fetch("exam.docx", { cache: "no-store" }).then(function (r) {
+                if (!r.ok) { throw new Error("HTTP " + r.status); }
+                return r.arrayBuffer();
+            }).then(function (buf) {
+                return mammoth.convertToHtml({ arrayBuffer: buf });
+            }).then(function (result) {
+                doc.innerHTML = result.value || "<p><br></p>";
+                doc.querySelectorAll("img").forEach(function (img) { img.removeAttribute("alt"); });
+                doc.setAttribute("contenteditable", "true");
+                loaded = true;
+                setStatus("題目已載入，可直接作答");
+                log("題目 Word 檔已載入。");
+                pushChange();
+            }).catch(function () {
+                var el = document.getElementById("msg");
+                if (el) { el.textContent = "正在下載題目 Word 檔…（" + tries + "）"; }
+                if (tries === 60) { setStatus("題目載入失敗，請通知監考人員"); log("題目 Word 檔 60 秒內未載入。"); }
+                setTimeout(load, tries < 60 ? 1000 : 5000);
+            });
+        }
+        load();
+
+        // ── 工具列 ──
+        // mousedown 時取消預設，避免按鈕搶走文件裡的選取範圍
+        document.getElementById("bar").addEventListener("mousedown", function (e) {
+            if (e.target.closest("button")) { e.preventDefault(); }
+        });
+        document.querySelectorAll("#bar button[data-cmd]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                if (!loaded) { return; }
+                doc.focus();
+                document.execCommand(btn.getAttribute("data-cmd"), false, null);
+                pushChangeSoon();
+            });
+        });
+        document.getElementById("block").addEventListener("change", function (e) {
+            if (!loaded) { return; }
+            restoreRange();
+            document.execCommand("formatBlock", false, e.target.value);
+            pushChangeSoon();
+        });
+
+        // ── 游標追蹤：右側截圖會插入這裡 ──
+        document.addEventListener("selectionchange", function () {
+            var sel = window.getSelection();
+            if (sel && sel.rangeCount && doc.contains(sel.anchorNode)) {
+                lastRange = sel.getRangeAt(0).cloneRange();
+            }
+        });
+        function restoreRange() {
+            doc.focus();
+            var sel = window.getSelection();
+            if (lastRange && doc.contains(lastRange.startContainer)) {
+                sel.removeAllRanges();
+                sel.addRange(lastRange);
+            } else {
+                var r = document.createRange();
+                r.selectNodeContents(doc);
+                r.collapse(false);
+                sel.removeAllRanges();
+                sel.addRange(r);
+            }
+        }
+
+        // ── 圖片：點選 → 可刪除 / 縮放 ──
+        function selectImg(img) {
+            if (selectedImg) { selectedImg.classList.remove("sel"); }
+            selectedImg = img;
+            document.getElementById("img-small").disabled = !img;
+            document.getElementById("img-big").disabled = !img;
+            if (!img) { return; }
+            img.classList.add("sel");
+            var r = document.createRange();
+            r.selectNode(img);
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(r);
+        }
+        doc.addEventListener("click", function (e) {
+            selectImg(e.target.tagName === "IMG" ? e.target : null);
+        });
+        doc.addEventListener("keydown", function () { if (selectedImg) { selectImg(null); } });
+        function resizeImg(factor) {
+            if (!selectedImg || !doc.contains(selectedImg)) { selectImg(null); return; }
+            var w = selectedImg.width || selectedImg.naturalWidth;
+            w = Math.round(Math.max(60, Math.min(MAX_IMG_WIDTH, w * factor)));
+            selectedImg.setAttribute("width", w);
+            selectedImg.removeAttribute("height");
+            pushChangeSoon();
+        }
+        document.getElementById("img-small").addEventListener("click", function () { resizeImg(0.8); });
+        document.getElementById("img-big").addEventListener("click", function () { resizeImg(1.25); });
+
+        // ── 截圖插入（由 C# 呼叫）──
+        window.__insertImage = function (dataUrl, width) {
+            if (!loaded) { setStatus("題目尚未載入，無法插入截圖"); return; }
+            if (typeof dataUrl !== "string" || dataUrl.indexOf("data:image/png;base64,") !== 0) { return; }
+            var w = Math.max(50, Math.min(MAX_IMG_WIDTH, width | 0));
+            restoreRange();
+            var sel = window.getSelection();
+            if (sel.rangeCount) { sel.getRangeAt(0).collapse(false); }
+            // 用 insertHTML 插入：可用 Ctrl+Z 復原
+            var html = '<img src="' + dataUrl + '" width="' + w + '"><br>';
+            if (!document.execCommand("insertHTML", false, html)) {
+                var img = document.createElement("img");
+                img.src = dataUrl;
+                img.setAttribute("width", w);
+                var range = sel.rangeCount ? sel.getRangeAt(0) : null;
+                if (range) { range.insertNode(img); } else { doc.appendChild(img); }
+            }
+            setStatus("已插入截圖");
+            pushChangeSoon();
+        };
+
+        // ── 貼上：只接受 App 內複製的內容（外部內容已由 C# 注入的腳本擋下）。
+        //    來自 SQL 執行區或文件本身的 HTML 會清掉樣式（深色背景 / 字色）後再貼上。
+        var KEEP = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1, H1: 1, H2: 1, H3: 1,
+            TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, IMG: 1, SUB: 1, SUP: 1, PRE: 1 };
+        function sanitize(node, out) {
+            node.childNodes.forEach(function (n) {
+                if (n.nodeType === 3) { out.appendChild(document.createTextNode(n.nodeValue)); return; }
+                if (n.nodeType !== 1) { return; }
+                var tag = n.tagName;
+                if (tag === "SCRIPT" || tag === "STYLE" || tag === "META" || tag === "TITLE") { return; }
+                if (!KEEP[tag]) {
+                    // DIV 等區塊元素以段落保留換行，其他行內元素只保留內容
+                    if (tag === "DIV") { var p = document.createElement("p"); sanitize(n, p); out.appendChild(p); }
+                    else { sanitize(n, out); }
+                    return;
+                }
+                var el = document.createElement(tag);
+                if (tag === "IMG") {
+                    var src = n.getAttribute("src") || "";
+                    if (src.indexOf("data:image/") !== 0) { return; }
+                    el.setAttribute("src", src);
+                    if (n.getAttribute("width")) { el.setAttribute("width", n.getAttribute("width")); }
+                } else if (tag === "TD" || tag === "TH") {
+                    ["colspan", "rowspan"].forEach(function (a) { if (n.getAttribute(a)) { el.setAttribute(a, n.getAttribute(a)); } });
+                }
+                sanitize(n, el);
+                out.appendChild(el);
+            });
+            return out;
+        }
+        doc.addEventListener("paste", function (e) {
+            if (!loaded || !e.clipboardData) { return; }
+            var html = e.clipboardData.getData("text/html");
+            var text = e.clipboardData.getData("text/plain");
+            e.preventDefault();
+            if (html) {
+                var tmp = document.createElement("div");
+                tmp.innerHTML = html;
+                var clean = sanitize(tmp, document.createElement("div"));
+                document.execCommand("insertHTML", false, clean.innerHTML);
+            } else if (text) {
+                document.execCommand("insertText", false, text);
+            }
+            pushChangeSoon();
+        });
+
+        // ── 拖放：只允許文件內部拖曳（擋掉從桌面 / 其他程式拖入檔案或文字）──
+        var internalDrag = false;
+        doc.addEventListener("dragstart", function () { internalDrag = true; });
+        document.addEventListener("dragend", function () { internalDrag = false; });
+        ["dragover", "drop"].forEach(function (t) {
+            document.addEventListener(t, function (e) {
+                if (!internalDrag) {
+                    e.preventDefault();
+                    if (t === "drop") { log("擋下外部拖放。"); }
+                }
+            }, true);
+        });
+
+        // ── 匯出：圖片寬度上限、表格框線（轉 .docx 時保留）──
+        function exportHtml() {
+            var clone = doc.cloneNode(true);
+            clone.querySelectorAll("img").forEach(function (img, i) {
+                img.classList.remove("sel");
+                if (!img.getAttribute("class")) { img.removeAttribute("class"); }
+                var live = doc.querySelectorAll("img")[i];
+                var w = parseInt(img.getAttribute("width"), 10) || (live && (live.width || live.naturalWidth)) || MAX_IMG_WIDTH;
+                img.setAttribute("width", Math.min(w, MAX_IMG_WIDTH));
+                img.removeAttribute("height");
+            });
+            clone.querySelectorAll("table").forEach(function (t) { t.setAttribute("border", "1"); });
+            return clone.innerHTML;
+        }
+
+        // ── 自動同步給 C#（繳交逾時 / 當機時的備份）──
+        var timer = null;
+        function pushChange() {
+            timer = null;
+            if (!loaded) { return; }
+            try { var b = bridge(); if (b && b.docChanged) { b.docChanged(exportHtml()); } } catch (e) { }
+            var now = new Date();
+            setStatus("已自動備份 " + ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2) +
+                ":" + ("0" + now.getSeconds()).slice(-2));
+        }
+        function pushChangeSoon() {
+            if (timer) { clearTimeout(timer); }
+            timer = setTimeout(pushChange, 4000);
+        }
+        doc.addEventListener("input", pushChangeSoon);
+
+        window.__submitDoc = function () {
+            try { var b = bridge(); if (b && b.submitDoc) { b.submitDoc(loaded ? exportHtml() : ""); } } catch (e) { }
+        };
+    })();
+    </script>
+</body>
+</html>

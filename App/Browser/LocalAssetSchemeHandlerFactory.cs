@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using Xilium.CefGlue;
 using Xilium.CefGlue.Common.Handlers;
@@ -20,8 +22,25 @@ public sealed class LocalAssetSchemeHandlerFactory : CefSchemeHandlerFactory
     /// <summary>題目 PDF 檢視頁的完整 URL。</summary>
     public static string PdfViewerUrl => $"{Scheme}://{Host}/pdf.html";
 
-    /// <summary>已下載的題目 PDF 檔路徑（由 C# 設定）；app://local/exam.pdf 會回傳此檔。</summary>
-    public static string? PdfCachePath { get; set; }
+    /// <summary>資料庫模式：左側 Word 題目編輯頁。</summary>
+    public static string DocEditorUrl => $"{Scheme}://{Host}/docx.html";
+
+    /// <summary>資料庫模式：右側 SQL 執行頁。</summary>
+    public static string SqlConsoleUrl => $"{Scheme}://{Host}/sql.html";
+
+    /// <summary>
+    /// 由 C# 下載的暫存題目檔：虛擬檔名（exam.pdf / exam.docx / exam.db）→ 暫存路徑。
+    /// 尚未下載完成時回 404，頁面會重試。
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, string> CachedFiles = new();
+
+    public static void SetCachedFile(string name, string path) => CachedFiles[name] = path;
+
+    public static bool HasCachedFile(string name) =>
+        CachedFiles.TryGetValue(name, out var path) && File.Exists(path);
+
+    /// <summary>目前所有暫存題目檔的路徑（結束時刪除用）。</summary>
+    public static IReadOnlyCollection<string> CachedFilePaths => CachedFiles.Values.ToArray();
 
     private static readonly string WebRoot =
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "Assets", "webapp"));
@@ -45,15 +64,15 @@ public sealed class LocalAssetSchemeHandlerFactory : CefSchemeHandlerFactory
             relative = "index.html";
         }
 
-        // 題目 PDF：從快取路徑（C# 下載的暫存檔）提供
-        if (relative == "exam.pdf")
+        // 題目檔：從快取路徑（C# 下載的暫存檔）提供
+        if (relative is "exam.pdf" or "exam.docx" or "exam.db")
         {
-            if (!string.IsNullOrEmpty(PdfCachePath) && File.Exists(PdfCachePath))
+            if (CachedFiles.TryGetValue(relative, out var cached) && File.Exists(cached))
             {
                 handler.Status = 200;
                 handler.StatusText = "OK";
-                handler.MimeType = "application/pdf";
-                handler.Response = File.OpenRead(PdfCachePath);
+                handler.MimeType = GetMimeType(Path.GetExtension(relative));
+                handler.Response = File.OpenRead(cached);
             }
             else
             {
@@ -101,6 +120,7 @@ public sealed class LocalAssetSchemeHandlerFactory : CefSchemeHandlerFactory
         ".woff2" => "font/woff2",
         ".ttf" => "font/ttf",
         ".wasm" => "application/wasm",
+        ".pdf" => "application/pdf",
         _ => "application/octet-stream"
     };
 }

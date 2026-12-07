@@ -128,13 +128,12 @@ internal static class Program
         }
         _cleaned = true;
 
-        // 題目 PDF 暫存檔（放在 CEF 關閉前：CEF 關閉可能卡住而被保底 Kill）
+        // 題目暫存檔（PDF / docx / db，放在 CEF 關閉前：CEF 關閉可能卡住而被保底 Kill）
         try
         {
-            var pdf = LocalAssetSchemeHandlerFactory.PdfCachePath;
-            if (!string.IsNullOrEmpty(pdf) && File.Exists(pdf))
+            foreach (var cached in LocalAssetSchemeHandlerFactory.CachedFilePaths)
             {
-                File.Delete(pdf);
+                try { if (File.Exists(cached)) File.Delete(cached); } catch { }
             }
         }
         catch
@@ -165,7 +164,7 @@ internal static class Program
                 try { Directory.Delete(dir, recursive: true); } catch { /* 可能仍被使用中 */ }
             }
         }
-        foreach (var file in SafeEnumerate(() => Directory.EnumerateFiles(tmp, "byod_exam_*.pdf")))
+        foreach (var file in SafeEnumerate(() => Directory.EnumerateFiles(tmp, "byod_exam_*")))
         {
             try { File.Delete(file); } catch { }
         }
@@ -201,10 +200,9 @@ internal static class Program
     {
         try
         {
-            var pdf = LocalAssetSchemeHandlerFactory.PdfCachePath;
-            if (!string.IsNullOrEmpty(pdf) && File.Exists(pdf))
+            foreach (var cached in LocalAssetSchemeHandlerFactory.CachedFilePaths)
             {
-                File.Delete(pdf);
+                try { if (File.Exists(cached)) File.Delete(cached); } catch { }
             }
         }
         catch

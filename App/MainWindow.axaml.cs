@@ -27,6 +27,9 @@ public partial class MainWindow : Window
     private readonly CodeRunnerService _runner = new();
     private readonly EditorBridge _bridge;
     private readonly HostBridge _hostBridge = new();
+    // 資料庫模式右側 SQL 頁：剪貼簿 / 輸入法 / 點擊沿用 HostBridge 介面，另掛 SqlBridge
+    private readonly HostBridge _sqlHostBridge = new();
+    private readonly SqlBridge _sqlBridge = new();
     // 中文輸入：CEF 在 Linux 沒接輸入法，由我們直接連 ibus
     private readonly ImeController _ime = new();
 
@@ -75,16 +78,35 @@ public partial class MainWindow : Window
     // 編輯器自動同步來的最新分頁 JSON（繳交時若即時請求逾時則以此為準）
     private volatile string _latestFilesJson = "[]";
     private TaskCompletionSource<string>? _submitWaiter;
+    // 考試模式（BYOD_MODE）：未設定 = 程式設計（judge）、pdf = OOP&DS、db = 資料庫
+    private enum ExamMode { Judge, Pdf, Database }
+    private readonly ExamMode _mode = Environment.GetEnvironmentVariable("BYOD_MODE") switch
+    {
+        "pdf" => ExamMode.Pdf,
+        "db" => ExamMode.Database,
+        _ => ExamMode.Judge
+    };
     // 考試類別：用於存檔資料夾命名
-    private readonly bool _pdfMode = Environment.GetEnvironmentVariable("BYOD_MODE") == "pdf";
-    private string ExamCategory => _pdfMode ? "OOP&DS" : "程式設計";
+    private string ExamCategory => _mode switch
+    {
+        ExamMode.Pdf => "OOP&DS",
+        ExamMode.Database => "資料庫",
+        _ => "程式設計"
+    };
+
+    // 資料庫模式：左側文件最新 HTML（自動同步）、繳交時的即時回應、題目 docx 原檔名
+    private volatile string _latestDocHtml = string.Empty;
+    private TaskCompletionSource<string>? _docWaiter;
+    private volatile string? _docOriginalName;
+    private int _dbDownloading;
+    private readonly object _sqlHistoryLock = new();
+    private readonly object _autosaveLock = new();
     private bool _ending;
     // WarningOverlay 防抖：Deactivated 觸發後等 200ms，
     // 若 Activated 在此期間到達（CEF 內部焦點轉移）則取消，不顯示警示
     private bool _deactivatePending;
     // 導航至 local page 期間的額外 3 秒壓制視窗（雙重保護）
     private DateTime _suppressDeactivateUntil = DateTime.MinValue;
-    private bool _oopMode;
 
     // 診斷用：BYOD_WINDOWED=1 → 一般視窗模式（有邊框、不置頂），方便確認視窗能否顯示
     private readonly bool _windowed = Environment.GetEnvironmentVariable("BYOD_WINDOWED") == "1";
@@ -143,6 +165,8 @@ public partial class MainWindow : Window
                 "評測頁已封鎖外部剪貼簿貼入。",
                 "judge-paste-blocked");
         };
+
+        WireDatabaseBridges();
 
         // 選字窗跟著游標：頁面回報焦點欄位位置（CSS 像素）→ 換算成螢幕座標
         _bridge.CaretMoved += (x, y, h, dpr) => Dispatcher.UIThread.Post(() => UpdateImeCaret(_editorBrowser, x, y, h, dpr));
@@ -283,10 +307,20 @@ public partial class MainWindow : Window
                     $"window.__byodSetClip({JsString(_appClipboard)});");
             }
         };
-        // 依模式決定左側內容：judge（程式設計）或 題目 PDF（OOP/資料結構）
-        if (_pdfMode)
+        // 依模式決定左側內容：judge（程式設計）、題目 PDF（OOP/資料結構）或 Word 題目（資料庫）
+        if (_mode == ExamMode.Database)
         {
-            _oopMode = true;
+            ConfirmDetailText.Text = "將存檔至桌面並關閉程式，確定？";
+            NavBar.IsVisible = false;   // 左側是作答文件，不提供導覽 / 函式庫 / 字典（會離開文件頁）
+            SplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+            SplitGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            Console.WriteLine("[BYOD] 步驟2：資料庫模式，載入 Word 題目編輯頁…");
+            _judgeBrowser.Address = LocalAssetSchemeHandlerFactory.DocEditorUrl;
+            JudgeHost.Child = _judgeBrowser;
+            StartDatabaseExamDownload();
+        }
+        else if (_mode == ExamMode.Pdf)
+        {
             EndExamButton.Content = "結束並退出";
             ConfirmDetailText.Text = "將存檔至桌面並關閉程式，確定？";
             HomeButton.IsVisible = false;   // OOP 模式不允許導回 judge 首頁
@@ -322,9 +356,27 @@ public partial class MainWindow : Window
             }
         };
         Console.WriteLine("[BYOD] 步驟5：註冊 JS 橋接…");
-        _editorBrowser.RegisterJavascriptObject(_bridge, "editorBridge");
-        Console.WriteLine("[BYOD] 步驟6：設定 editor Address（app://）…");
-        _editorBrowser.Address = LocalAssetSchemeHandlerFactory.EditorStartUrl;
+        if (_mode == ExamMode.Database)
+        {
+            // SQL 頁：剪貼簿 / 輸入法 / 點擊與判題頁同一套注入腳本（window.hostBridge）
+            _editorBrowser.RegisterJavascriptObject(_sqlHostBridge, "hostBridge");
+            _editorBrowser.RegisterJavascriptObject(_sqlBridge, "sqlBridge");
+            _editorBrowser.LoadEnd += (_, e) =>
+            {
+                if (e.Frame != null && e.Frame.IsMain)
+                {
+                    _editorBrowser?.ExecuteJavaScript(JudgeClipboardScript + $"window.__byodSetClip({JsString(_appClipboard)});");
+                }
+            };
+            Console.WriteLine("[BYOD] 步驟6：設定 SQL 執行頁 Address（app://）…");
+            _editorBrowser.Address = LocalAssetSchemeHandlerFactory.SqlConsoleUrl;
+        }
+        else
+        {
+            _editorBrowser.RegisterJavascriptObject(_bridge, "editorBridge");
+            Console.WriteLine("[BYOD] 步驟6：設定 editor Address（app://）…");
+            _editorBrowser.Address = LocalAssetSchemeHandlerFactory.EditorStartUrl;
+        }
         EditorHost.Child = _editorBrowser;
         Console.WriteLine("[BYOD] 步驟7：editor 瀏覽器已就緒。");
 
@@ -416,6 +468,7 @@ public partial class MainWindow : Window
             Console.WriteLine($"[BYOD] 複製 {text.Length} 字（來源：{(writeSystemClipboard ? "編輯器" : "評測頁")}）。");
             var js = JsString(text);
             _editorBrowser?.ExecuteJavaScript($"window.__setClipboard && window.__setClipboard({js})");
+            _editorBrowser?.ExecuteJavaScript($"window.__byodSetClip && window.__byodSetClip({js})");
             _judgeBrowser?.ExecuteJavaScript($"window.__byodSetClip && window.__byodSetClip({js})");
             if (writeSystemClipboard && Clipboard != null)
             {
@@ -450,12 +503,12 @@ public partial class MainWindow : Window
         _ime.SetCaret(origin.X + (int)(x * dpr), origin.Y + (int)(y * dpr), (int)(height * dpr));
     }
 
-    /// <summary>程式資料夾內 pdf-id.txt 的第一個非註解行（與 run.sh 的規則相同）。</summary>
-    private static string? ReadPdfIdFile()
+    /// <summary>程式資料夾內 pdf-id.txt / db-id.txt 的第一個非註解行（與 run.sh 的規則相同）。</summary>
+    private static string? ReadSourceFile(string fileName)
     {
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "pdf-id.txt");
+            var path = Path.Combine(AppContext.BaseDirectory, fileName);
             if (!File.Exists(path)) return null;
             return File.ReadLines(path)
                 .Select(line => line.Trim())
@@ -472,7 +525,7 @@ public partial class MainWindow : Window
     {
         // Linux 由 run.sh 讀 pdf-id.txt 後設 BYOD_PDF_ID；Windows 直接執行 exe，改在這裡讀
         var source = Environment.GetEnvironmentVariable("BYOD_PDF_ID");
-        if (string.IsNullOrWhiteSpace(source)) source = ReadPdfIdFile();
+        if (string.IsNullOrWhiteSpace(source)) source = ReadSourceFile("pdf-id.txt");
         if (string.IsNullOrWhiteSpace(source))
         {
             Console.WriteLine("[BYOD] 未設定題目 PDF 來源（請在專案根目錄的 pdf-id.txt 填入 Drive 資料夾/檔案連結）。");
@@ -483,9 +536,9 @@ public partial class MainWindow : Window
         {
             try
             {
-                var path = await PdfService.DownloadExamPdfAsync(source.Trim());
-                LocalAssetSchemeHandlerFactory.PdfCachePath = path;
-                Console.WriteLine($"[BYOD] 題目 PDF 已下載：{path}");
+                var file = await DriveService.DownloadAsync(source.Trim(), DriveService.Pdf);
+                LocalAssetSchemeHandlerFactory.SetCachedFile("exam.pdf", file.Path);
+                Console.WriteLine($"[BYOD] 題目 PDF 已下載：{file.Path}");
             }
             catch (Exception ex)
             {
@@ -566,16 +619,30 @@ public partial class MainWindow : Window
         _detector.Record(CheatingEventType.Info, reason);
 
         // 保底：5 秒後無論如何強制結束（含 CEF 子行程），避免存檔卡住而無法退出
+        // 資料庫模式要把文件轉成 .docx（含截圖），多給一點時間
         if (exit)
-            _ = Task.Delay(5000).ContinueWith(_ => Program.HardExit());
+            _ = Task.Delay(_mode == ExamMode.Database ? 15000 : 5000).ContinueWith(_ => Program.HardExit());
 
         var saved = false;
+        if (_mode == ExamMode.Database)
+        {
+            try { saved = await SubmitDatabaseExamAsync(); } catch (Exception ex) { Console.WriteLine("[BYOD] 資料庫作答存檔失敗：" + ex.Message); }
+            try { await ExportLogsAsync(exit ? "防弊瀏覽器正常關閉。" : "已儲存作答（未關閉程式）。"); } catch { }
+            if (exit)
+                Program.HardExit();
+            StatusText.Text = saved
+                ? $"作答已儲存（{DateTime.Now:HH:mm:ss}）。"
+                : "儲存失敗，請通知監考人員。";
+            _ending = false;
+            return;
+        }
+
         try
         {
             var filesJson = await CollectFilesJsonAsync();
             try { saved = await SaveAllFilesAsync(filesJson, Path.Combine(_sessionFolder, "files")); } catch { }
             try { await SaveAllFilesAsync(filesJson, _logCodeFolder); } catch { }
-            if (_oopMode)
+            if (_mode == ExamMode.Pdf)
                 try { await EditorBridge.DoSaveToDesktop(filesJson, ExamCategory); } catch { }
             try { RecordFileHashes(filesJson); } catch { }
             try { await ExportLogsAsync(exit ? "防弊瀏覽器正常關閉。" : "已儲存作答（未關閉程式）。"); } catch { }

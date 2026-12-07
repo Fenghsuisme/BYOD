@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <!-- sql.js 是 WebAssembly：需要 'unsafe-eval'（CEF 120 的 wasm 編譯權限）-->
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';" />
+    <title>SQL 執行區</title>
+    <style>
+        :root { --mono: Consolas, "DejaVu Sans Mono", "Noto Sans Mono CJK TC", "Microsoft JhengHei", monospace; }
+        html, body { height: 100%; margin: 0; }
+        body { background: #1e1e1e; color: #d4d4d4; font-family: "Segoe UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
+            display: flex; flex-direction: column; font-size: 13px; }
+        #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 8px;
+            background: #252526; border-bottom: 1px solid #3e3e42; }
+        #bar button { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 3px; padding: 3px 10px;
+            font-size: 13px; font-family: inherit; cursor: pointer; }
+        #bar button:hover { background: #4a4d52; }
+        #bar button.primary { background: #0e639c; border-color: #1177bb; }
+        #bar button.danger { background: #a1260d; border-color: #c5340f; }
+        #bar button:disabled { opacity: .4; cursor: default; }
+        #confirm { display: none; align-items: center; gap: 6px; color: #ffd580; }
+        #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #out { flex: 1 1 auto; overflow: auto; padding: 8px 10px; font-family: var(--mono); font-size: 14px; }
+        .block { position: relative; padding: 6px 8px; margin-bottom: 6px; border: 1px solid transparent; border-radius: 4px; }
+        .block:hover { border-color: #3e3e42; }
+        .block.sel { border-color: #1e88e5; background: #1e2a36; }
+        .block .shot { position: absolute; top: 4px; right: 4px; display: none; font-size: 12px; padding: 2px 8px;
+            background: #0e639c; color: #fff; border: 0; border-radius: 3px; cursor: pointer; font-family: inherit; }
+        .block:hover .shot, .block.sel .shot { display: block; }
+        .cmd { margin: 0; white-space: pre-wrap; word-break: break-all; color: #dcdcaa; }
+        .prompt { color: #6a9955; user-select: none; }
+        table.res { border-collapse: collapse; margin: 6px 0 2px; }
+        table.res th, table.res td { border: 1px solid #555; padding: 2px 8px; text-align: left; white-space: pre; max-width: 420px;
+            overflow: hidden; text-overflow: ellipsis; }
+        table.res th { background: #2d2d30; color: #9cdcfe; }
+        .null { color: #808080; font-style: italic; }
+        .meta { color: #808080; }
+        .ok { color: #6a9955; }
+        .err { color: #f48771; white-space: pre-wrap; }
+        .hint { color: #808080; padding: 6px 8px; line-height: 1.6; }
+        #input-wrap { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px;
+            border-top: 1px solid #3e3e42; background: #1b1b1c; }
+        #input-wrap .prompt { font-family: var(--mono); font-size: 14px; line-height: 20px; padding-top: 4px; }
+        #sql { flex: 1 1 auto; resize: none; min-height: 28px; max-height: 40vh; background: #1e1e1e; color: #d4d4d4;
+            border: 1px solid #3e3e42; border-radius: 3px; padding: 4px 6px; font-family: var(--mono); font-size: 14px;
+            line-height: 20px; outline: none; }
+        #sql:focus { border-color: #0e639c; }
+    </style>
+</head>
+<body>
+    <div id="bar">
+        <button id="run" class="primary" title="執行（Enter：以分號結尾時執行；Ctrl+Enter：直接執行）">▶ 執行</button>
+        <button id="shot" title="把選取的執行結果（預設為最後一筆）截圖，插入左側文件的游標處">📷 截圖到文件</button>
+        <button id="tables" title="列出所有資料表">資料表</button>
+        <button id="clear" title="清除畫面（不影響資料庫）">清除畫面</button>
+        <button id="reimport" title="把資料庫還原成題目原始 .db">⟳ 重新匯入</button>
+        <span id="confirm">還原資料庫？所有修改都會消失
+            <button id="confirm-yes" class="danger">確定</button><button id="confirm-no">取消</button></span>
+        <span id="status">正在載入資料庫…</span>
+    </div>
+    <div id="out">
+        <div class="hint">
+            輸入 SQL（SQLite 語法），以分號 <b>;</b> 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令。<br>
+            點選一筆結果再按「📷 截圖到文件」，截圖會插入左側文件的游標處。
+        </div>
+    </div>
+    <div id="input-wrap">
+        <span class="prompt">sqlite&gt;</span>
+        <textarea id="sql" rows="1" spellcheck="false" autocomplete="off" disabled placeholder="資料庫載入中…"></textarea>
+    </div>
+
+    <script src="dbtools/sql-wasm.js"></script>
+    <script>
+    (function () {
+        "use strict";
+        var DOM_MAX_ROWS = 500;      // 畫面最多顯示列數
+        var SHOT_MAX_ROWS = 40;      // 截圖最多顯示列數
+        var SHOT_MAX_WIDTH = 600;    // 插入文件的圖片寬度上限（px）
+
+        var out = document.getElementById("out");
+        var input = document.getElementById("sql");
+        var statusEl = document.getElementById("status");
+        var SQL = null, db = null, original = null;
+        var blocks = [];             // { sql, results, error, el }
+        var selected = null;
+        var history = [], histPos = 0, draft = "";
+
+        function bridge() { return window.sqlBridge || null; }
+        function call(name) {
+            var args = Array.prototype.slice.call(arguments, 1);
+            try { var b = bridge(); if (b && b[name]) { b[name].apply(b, args); } } catch (e) { }
+        }
+        function setStatus(t) { statusEl.textContent = t; statusEl.title = t; }
+
+        // ── 載入：sql.js（本地 wasm）+ 題目 .db（C# 由 Drive 下載後以 app://local/exam.db 提供）──
+        if (typeof initSqlJs === "undefined") {
+            setStatus("找不到 sql.js（請執行 Scripts/fetch-dbtools.sh 佈署）");
+            return;
+        }
+        initSqlJs({ locateFile: function (f) { return "dbtools/" + f; } }).then(function (lib) {
+            SQL = lib;
+            fetchDb();
+        }).catch(function (e) {
+            setStatus("SQL 引擎載入失敗：" + e.message);
+            call("log", "sql.js 載入失敗：" + e.message);
+        });
+
+        var tries = 0;
+        function fetchDb() {
+            tries++;
+            fetch("exam.db", { cache: "no-store" }).then(function (r) {
+                if (!r.ok) { throw new Error("HTTP " + r.status); }
+                return r.arrayBuffer();
+            }).then(function (buf) {
+                original = new Uint8Array(buf);
+                openDb();
+                input.disabled = false;
+                input.placeholder = "";
+                input.focus();
+                call("log", "資料庫已載入（" + tableNames().length + " 個資料表）。");
+            }).catch(function () {
+                setStatus("正在下載資料庫…（" + tries + "）");
+                // 下載可能已失敗：每 15 秒請 C# 重新從 Drive 下載一次
+                if (tries % 15 === 0) { call("redownload"); }
+                setTimeout(fetchDb, tries < 60 ? 1000 : 3000);
+            });
+        }
+        function openDb() {
+            if (db) { db.close(); }
+            db = new SQL.Database(original);   // 複製一份到記憶體；original 保持原樣供重新匯入
+            var n = tableNames().length;
+            setStatus("資料庫已載入（" + n + " 個資料表）");
+        }
+        function tableNames() {
+            var r = db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
+            return r.length ? r[0].values.map(function (v) { return v[0]; }) : [];
+        }
+
+        // ── 執行 ──
+        function describe(sqlText, changes) {
+            return /^\s*(insert|update|delete|replace)\b/i.test(sqlText) ? "OK，影響 " + changes + " 列" : "OK";
+        }
+        function execute(sqlText) {
+            var block = { sql: sqlText, results: [], error: null };
+            try {
+                var it = db.iterateStatements(sqlText);
+                for (var r = it.next(); !r.done; r = it.next()) {
+                    var stmt = r.value;
+                    var cols = stmt.getColumnNames();
+                    if (cols.length) {
+                        var rows = [], total = 0;
+                        while (stmt.step()) {
+                            total++;
+                            if (rows.length < DOM_MAX_ROWS) { rows.push(stmt.get()); }
+                        }
+                        block.results.push({ columns: cols, rows: rows, total: total });
+                    } else {
+                        stmt.step();
+                        block.results.push({ message: describe(stmt.getSQL(), db.getRowsModified()) });
+                    }
+                }
+            } catch (e) {
+                block.error = String(e && e.message || e);
+            }
+            return block;
+        }
+        function summary(block) {
+            if (block.error) { return block.error; }
+            return block.results.map(function (r) { return r.message || (r.total + " 列"); }).join("; ") || "OK";
+        }
+
+        function run(text) {
+            var sqlText = (text == null ? input.value : text).trim();
+            if (!sqlText || !db) { return; }
+            if (text == null) {
+                if (history[history.length - 1] !== sqlText) { history.push(sqlText); }
+                histPos = history.length;
+                input.value = "";
+                autoGrow();
+            }
+            var block = execute(sqlText);
+            render(block);
+            call("executed", sqlText, !block.error, summary(block));
+            setStatus(block.error ? "執行錯誤" : "執行完成");
+        }
+
+        // ── 顯示 ──
+        function cellText(v) {
+            if (v === null) { return null; }
+            if (v instanceof Uint8Array) { return "<BLOB " + v.length + " bytes>"; }
+            return String(v);
+        }
+        function render(block) {
+            var hint = out.querySelector(".hint");
+            if (hint) { hint.remove(); }
+            var el = document.createElement("div");
+            el.className = "block";
+            var pre = document.createElement("pre");
+            pre.className = "cmd";
+            var p = document.createElement("span");
+            p.className = "prompt";
+            p.textContent = "sqlite> ";
+            pre.appendChild(p);
+            pre.appendChild(document.createTextNode(block.sql));
+            el.appendChild(pre);
+
+            block.results.forEach(function (res) {
+                if (res.message) {
+                    var m = document.createElement("div");
+                    m.className = "ok";
+                    m.textContent = res.message;
+                    el.appendChild(m);
+                    return;
+                }
+                var t = document.createElement("table");
+                t.className = "res";
+                var tr = document.createElement("tr");
+                res.columns.forEach(function (c) {
+                    var th = document.createElement("th");
+                    th.textContent = c;
+                    tr.appendChild(th);
+                });
+                t.appendChild(tr);
+                res.rows.forEach(function (row) {
+                    var r = document.createElement("tr");
+                    row.forEach(function (v) {
+                        var td = document.createElement("td");
+                        var s = cellText(v);
+                        if (s === null) { td.className = "null"; td.textContent = "NULL"; } else { td.textContent = s; }
+                        r.appendChild(td);
+                    });
+                    t.appendChild(r);
+                });
+                el.appendChild(t);
+                var meta = document.createElement("div");
+                meta.className = "meta";
+                meta.textContent = res.total > res.rows.length
+                    ? "(共 " + res.total + " 列，僅顯示前 " + res.rows.length + " 列)"
+                    : "(" + res.total + " 列)";
+                el.appendChild(meta);
+            });
+            if (block.error) {
+                var e = document.createElement("div");
+                e.className = "err";
+                e.textContent = "錯誤：" + block.error;
+                el.appendChild(e);
+            }
+
+            var btn = document.createElement("button");
+            btn.className = "shot";
+            btn.textContent = "📷 截圖";
+            btn.title = "截圖這筆結果並插入左側文件";
+            btn.addEventListener("click", function (ev) { ev.stopPropagation(); screenshot(block); });
+            el.appendChild(btn);
+
+            el.addEventListener("click", function () {
+                // 選取文字（準備複製）時不切換選取的結果
+                if (String(window.getSelection())) { return; }
+                select(block);
+            });
+            block.el = el;
+            blocks.push(block);
+            out.appendChild(el);
+            select(block);
+            out.scrollTop = out.scrollHeight;
+        }
+        function select(block) {
+            if (selected && selected.el) { selected.el.classList.remove("sel"); }
+            selected = block;
+            if (block && block.el) { block.el.classList.add("sel"); }
+        }
+
+        // ── 截圖：自行把結果畫在 canvas 上（不依賴螢幕擷取），與畫面一樣是深色終端機樣式 ──
+        var SCALE = 2, FONT = 14, LINE = 22, PAD = 12, CELL_PAD = 8, MAX_CELL = 320, MAX_TEXT = 760;
+        var MONO = getComputedStyle(document.documentElement).getPropertyValue("--mono") || "monospace";
+        function font(bold) { return (bold ? "bold " : "") + FONT + "px " + MONO; }
+
+        function fit(ctx, text, max) {
+            if (ctx.measureText(text).width <= max) { return text; }
+            while (text.length > 1 && ctx.measureText(text + "…").width > max) { text = text.slice(0, -1); }
+            return text + "…";
+        }
+        // 長字串依寬度折行（SQL / 訊息）
+        function wrap(ctx, text, max) {
+            var lines = [];
+            text.split("\n").forEach(function (raw) {
+                var line = "";
+                Array.from(raw).forEach(function (ch) {
+                    if (ctx.measureText(line + ch).width > max && line) { lines.push(line); line = ""; }
+                    line += ch;
+                });
+                lines.push(line);
+            });
+            return lines;
+        }
+
+        function layout(ctx, block) {
+            var ops = [], y = PAD, width = 0;
+            function text(t, color, opts) {
+                opts = opts || {};
+                ctx.font = font(opts.bold);
+                var x = PAD + (opts.indent || 0);
+                width = Math.max(width, x + ctx.measureText(t).width);
+                ops.push({ kind: "text", t: t, x: x, y: y, color: color, bold: opts.bold, italic: opts.italic });
+                y += LINE;
+            }
+            ctx.font = font();
+            var promptW = ctx.measureText("sqlite> ").width;
+            wrap(ctx, block.sql, MAX_TEXT - promptW).forEach(function (line, i) {
+                ops.push({ kind: "text", t: i ? "   ...> " : "sqlite> ", x: PAD, y: y, color: "#6a9955" });
+                text(line, "#dcdcaa", { indent: promptW });
+            });
+
+            block.results.forEach(function (res) {
+                if (res.message) { text(res.message, "#6a9955"); return; }
+                var rows = res.rows.slice(0, SHOT_MAX_ROWS).map(function (r) { return r.map(cellText); });
+                var widths = res.columns.map(function (c, i) {
+                    ctx.font = font(true);
+                    var w = ctx.measureText(c).width;
+                    ctx.font = font();
+                    rows.forEach(function (r) { w = Math.max(w, ctx.measureText(r[i] === null ? "NULL" : r[i]).width); });
+                    return Math.min(MAX_CELL, Math.ceil(w)) + CELL_PAD * 2;
+                });
+                var tableW = widths.reduce(function (a, b) { return a + b; }, 0);
+                y += 4;
+                ops.push({ kind: "table", x: PAD, y: y, widths: widths, header: res.columns, rows: rows });
+                y += LINE * (rows.length + 1) + 6;
+                width = Math.max(width, PAD + tableW);
+                text(res.total > rows.length
+                    ? "(共 " + res.total + " 列，截圖顯示前 " + rows.length + " 列)"
+                    : "(" + res.total + " 列)", "#808080");
+            });
+            if (block.error) {
+                ctx.font = font();
+                wrap(ctx, "錯誤：" + block.error, MAX_TEXT).forEach(function (l) { text(l, "#f48771"); });
+            }
+            return { ops: ops, width: Math.ceil(width + PAD), height: Math.ceil(y + PAD) };
+        }
+
+        function draw(ctx, op) {
+            if (op.kind === "text") {
+                ctx.font = (op.italic ? "italic " : "") + font(op.bold);
+                ctx.fillStyle = op.color;
+                ctx.fillText(op.t, op.x, op.y + LINE / 2);
+                return;
+            }
+            var x0 = op.x, y0 = op.y, totalW = op.widths.reduce(function (a, b) { return a + b; }, 0);
+            var nRows = op.rows.length + 1;
+            ctx.fillStyle = "#2d2d30";
+            ctx.fillRect(x0, y0, totalW, LINE);
+            function rowText(cells, y, header) {
+                var x = x0;
+                cells.forEach(function (c, i) {
+                    var isNull = c === null;
+                    ctx.font = (isNull ? "italic " : "") + font(header);
+                    ctx.fillStyle = header ? "#9cdcfe" : (isNull ? "#808080" : "#d4d4d4");
+                    ctx.fillText(fit(ctx, isNull ? "NULL" : c, op.widths[i] - CELL_PAD * 2), x + CELL_PAD, y + LINE / 2);
+                    x += op.widths[i];
+                });
+            }
+            rowText(op.header, y0, true);
+            op.rows.forEach(function (r, i) { rowText(r, y0 + LINE * (i + 1), false); });
+            ctx.strokeStyle = "#555";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (var i = 0; i <= nRows; i++) {
+                ctx.moveTo(x0, y0 + LINE * i + 0.5);
+                ctx.lineTo(x0 + totalW, y0 + LINE * i + 0.5);
+            }
+            var x = x0;
+            for (var j = 0; j <= op.widths.length; j++) {
+                ctx.moveTo(x + 0.5, y0);
+                ctx.lineTo(x + 0.5, y0 + LINE * nRows);
+                x += op.widths[j] || 0;
+            }
+            ctx.stroke();
+        }
+
+        function screenshot(block) {
+            block = block || selected || blocks[blocks.length - 1];
+            if (!block) { setStatus("還沒有可截圖的執行結果"); return; }
+            var canvas = document.createElement("canvas");
+            var ctx = canvas.getContext("2d");
+            var lay = layout(ctx, block);
+            var w = Math.max(320, lay.width), h = lay.height;
+            canvas.width = w * SCALE;
+            canvas.height = h * SCALE;
+            ctx.scale(SCALE, SCALE);
+            ctx.fillStyle = "#1e1e1e";
+            ctx.fillRect(0, 0, w, h);
+            ctx.textBaseline = "middle";
+            lay.ops.forEach(function (op) { draw(ctx, op); });
+            call("screenshot", canvas.toDataURL("image/png"), Math.min(w, SHOT_MAX_WIDTH));
+            select(block);
+            setStatus("截圖已插入左側文件的游標處");
+        }
+
+        // ── 輸入區 ──
+        // 去掉字串 / 註解後，最後一個有效字元是分號 → 指令完整
+        function isComplete(text) {
+            var last = "", i = 0, n = text.length;
+            while (i < n) {
+                var c = text[i];
+                if (c === "'" || c === '"' || c === "`" || c === "[") {
+                    var close = c === "[" ? "]" : c;
+                    var j = text.indexOf(close, i + 1);
+                    if (j < 0) { return false; }
+                    i = j + 1; last = close; continue;
+                }
+                if (c === "-" && text[i + 1] === "-") { var nl = text.indexOf("\n", i); if (nl < 0) { break; } i = nl + 1; continue; }
+                if (c === "/" && text[i + 1] === "*") { var e = text.indexOf("*/", i + 2); if (e < 0) { return false; } i = e + 2; continue; }
+                if (!/\s/.test(c)) { last = c; }
+                i++;
+            }
+            return last === ";";
+        }
+        function autoGrow() {
+            input.style.height = "auto";
+            input.style.height = Math.min(input.scrollHeight + 2, window.innerHeight * 0.4) + "px";
+        }
+        input.addEventListener("input", autoGrow);
+        input.addEventListener("keydown", function (e) {
+            if (e.isComposing) { return; }
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); return; }
+            if (e.key === "Enter" && !e.shiftKey && isComplete(input.value)) { e.preventDefault(); run(); return; }
+            if (e.key === "Tab") { e.preventDefault(); document.execCommand("insertText", false, "  "); return; }
+            var before = input.value.slice(0, input.selectionStart);
+            var after = input.value.slice(input.selectionEnd);
+            if (e.key === "ArrowUp" && before.indexOf("\n") < 0 && histPos > 0) {
+                e.preventDefault();
+                if (histPos === history.length) { draft = input.value; }
+                input.value = history[--histPos];
+                autoGrow();
+            } else if (e.key === "ArrowDown" && after.indexOf("\n") < 0 && histPos < history.length) {
+                e.preventDefault();
+                histPos++;
+                input.value = histPos === history.length ? draft : history[histPos];
+                autoGrow();
+            }
+        });
+
+        // ── 工具列 ──
+        document.getElementById("run").addEventListener("click", function () { run(); input.focus(); });
+        document.getElementById("shot").addEventListener("click", function () { screenshot(null); });
+        document.getElementById("tables").addEventListener("click", function () {
+            run("SELECT name AS 資料表 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;");
+        });
+        document.getElementById("clear").addEventListener("click", function () {
+            blocks = []; selected = null; out.innerHTML = ""; input.focus();
+        });
+        var confirmEl = document.getElementById("confirm");
+        document.getElementById("reimport").addEventListener("click", function () {
+            if (!original) { fetchDb(); return; }
+            confirmEl.style.display = "inline-flex";
+        });
+        document.getElementById("confirm-no").addEventListener("click", function () { confirmEl.style.display = "none"; });
+        document.getElementById("confirm-yes").addEventListener("click", function () {
+            confirmEl.style.display = "none";
+            openDb();
+            var m = document.createElement("div");
+            m.className = "block ok";
+            m.textContent = "── 已重新匯入資料庫（還原為題目原始內容）──";
+            out.appendChild(m);
+            out.scrollTop = out.scrollHeight;
+            call("reimported");
+            call("executed", "-- 重新匯入資料庫", true, "已還原為題目原始 .db");
+            input.focus();
+        });
+
+        // ── 拖放一律禁止（擋掉從外部拖入文字 / 檔案）──
+        ["dragover", "drop"].forEach(function (t) {
+            document.addEventListener(t, function (e) { e.preventDefault(); }, true);
+        });
+    })();
+    </script>
+</body>
+</html>

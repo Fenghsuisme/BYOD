@@ -1,0 +1,9 @@
+# 資料庫模式的題目來源
+#
+# 貼上 Google Drive「資料夾」的分享連結，資料夾內放：
+#   - 一個 Word 題目檔（.docx，請上傳 Word 檔本身，不要轉成 Google 文件）
+#   - 一個 SQLite 資料庫檔（.db）
+# 需設為「知道連結的人可以檢視」（公開，不需登入）。
+#
+# 下方第一個非註解行生效：
+https://drive.google.com/drive/folders/1979O08dYlZ5_l9fCaTL0yyYaeoGsWFM4?usp=share_link

@@ -29,4 +29,21 @@ public sealed class HostBridge
     public event Action<double, double, double, double>? CaretMoved;
 
     public void caret(double x, double y, double height, double dpr) => CaretMoved?.Invoke(x, y, height, dpr);
+
+    // ── 資料庫模式：左側 Word 編輯頁（docx.html）也掛這個物件 ──
+
+    /// <summary>文件內容變更（去抖後），帶入目前 HTML；供繳交逾時時使用。</summary>
+    public event Action<string>? DocChanged;
+
+    /// <summary>回應 C# 的 __submitDoc() 請求，帶入目前 HTML。</summary>
+    public event Action<string>? DocSubmitted;
+
+    /// <summary>頁面回報一則訊息（載入完成 / 失敗等），寫入事件紀錄。</summary>
+    public event Action<string>? PageLog;
+
+    public void docChanged(string html) => DocChanged?.Invoke(html ?? string.Empty);
+
+    public void submitDoc(string html) => DocSubmitted?.Invoke(html ?? string.Empty);
+
+    public void log(string message) => PageLog?.Invoke(message ?? string.Empty);
 }

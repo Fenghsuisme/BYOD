@@ -38,12 +38,22 @@ else
         echo "Monaco 尚未佈署，執行 Scripts/fetch-monaco.sh …"
         ./Scripts/fetch-monaco.sh
     fi
+    # 資料庫模式的 mammoth.js / sql.js
+    if [[ ! -f "App/Assets/webapp/dbtools/sql-wasm.wasm" ]]; then
+        echo "資料庫模式函式庫尚未佈署，執行 Scripts/fetch-dbtools.sh …"
+        ./Scripts/fetch-dbtools.sh
+    fi
 fi
 
 # 題目 PDF 的 Google Drive 檔案 ID（PDF 模式用）；pdf-id.txt 內第一個非註解行
 if [[ -f "pdf-id.txt" ]]; then
     PDF_ID="$(grep -vE '^\s*#' pdf-id.txt | head -n1 | tr -d '[:space:]')"
     [[ -n "$PDF_ID" ]] && export BYOD_PDF_ID="$PDF_ID"
+fi
+# 資料庫模式的 Drive 資料夾（.docx + .db）；db-id.txt 內第一個非註解行
+if [[ -f "db-id.txt" ]]; then
+    DB_ID="$(grep -vE '^\s*#' db-id.txt | head -n1 | tr -d '[:space:]')"
+    [[ -n "$DB_ID" ]] && export BYOD_DB_ID="$DB_ID"
 fi
 
 # 確保 C/C++ 編譯器存在，否則編輯器的「▶ 執行」無法編譯。
@@ -67,7 +77,7 @@ fi
 cleanup() {
     ./Scripts/desktop-lock.sh unlock || true
     local tmp="${TMPDIR:-/tmp}"
-    rm -rf "$tmp"/ByodKiosk_* "$tmp"/byod_exam_*.pdf "$tmp"/byod_run_* 2>/dev/null || true
+    rm -rf "$tmp"/ByodKiosk_* "$tmp"/byod_exam_* "$tmp"/byod_run_* 2>/dev/null || true
 }
 trap cleanup EXIT
 

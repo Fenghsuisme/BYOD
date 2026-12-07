@@ -26,10 +26,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Fetch Monaco / pdf.js
+      - name: Fetch Monaco / pdf.js / mammoth / sql.js
         run: |
           ./Scripts/fetch-monaco.sh
           ./Scripts/fetch-pdfjs.sh
+          ./Scripts/fetch-dbtools.sh
 
       - name: Publish (self-contained，考試機不需 .NET)
         run: dotnet publish App/ByodKioskBrowser.App.csproj -c Release -r linux-x64 --self-contained true -o publish
