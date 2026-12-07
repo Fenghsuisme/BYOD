@@ -31,7 +31,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Fetch Monaco / pdf.js / mammoth / sql.js
+      - name: Fetch Monaco / pdf.js / docx-preview
         run: |
           ./Scripts/fetch-monaco.sh
           ./Scripts/fetch-pdfjs.sh

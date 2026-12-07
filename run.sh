@@ -38,8 +38,8 @@ else
         echo "Monaco 尚未佈署，執行 Scripts/fetch-monaco.sh …"
         ./Scripts/fetch-monaco.sh
     fi
-    # 資料庫模式的 mammoth.js / sql.js
-    if [[ ! -f "App/Assets/webapp/dbtools/sql-wasm.wasm" ]]; then
+    # 資料庫模式的 docx-preview / jszip
+    if [[ ! -f "App/Assets/webapp/dbtools/docx-preview.min.js" ]]; then
         echo "資料庫模式函式庫尚未佈署，執行 Scripts/fetch-dbtools.sh …"
         ./Scripts/fetch-dbtools.sh
     fi

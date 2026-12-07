@@ -4,202 +4,273 @@
     <meta charset="utf-8" />
     <!-- img-src 不含外部網址：文件裡的圖片只能是內嵌 data:（題目原圖 / SQL 截圖），也避免借圖片連外 -->
     <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self';" />
-    <title>作答文件</title>
+          content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self';" />
+    <title>作答卷</title>
     <style>
         html, body { height: 100%; margin: 0; }
         body { background: #6b6e72; font-family: "Segoe UI", "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif;
             display: flex; flex-direction: column; }
         #bar { flex: 0 0 auto; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
             padding: 4px 8px; background: #252526; border-bottom: 1px solid #3e3e42; color: #ddd; font-size: 13px; }
-        #bar button, #bar select { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 3px;
+        #bar button { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 3px;
             padding: 3px 8px; font-size: 13px; font-family: inherit; cursor: pointer; min-width: 28px; }
         #bar button:hover { background: #4a4d52; }
         #bar button:disabled { opacity: .4; cursor: default; }
         #bar button.save { background: #0e639c; border-color: #1177bb; font-weight: 600; }
         #bar .sep { width: 1px; height: 20px; background: #555; margin: 0 4px; }
-        #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; }
-        #scroller { flex: 1 1 auto; overflow: auto; padding: 16px 0 40px; }
-        #doc { box-sizing: border-box; width: 794px; max-width: calc(100% - 24px); min-height: 1000px; margin: 0 auto;
-            background: #fff; color: #111; padding: 56px 64px; box-shadow: 0 2px 10px rgba(0,0,0,.45);
-            font-size: 16px; line-height: 1.6; outline: none; word-wrap: break-word; }
-        #doc:empty::before { content: attr(data-placeholder); color: #888; }
-        #doc h1 { font-size: 24px; } #doc h2 { font-size: 20px; } #doc h3 { font-size: 17px; }
-        #doc p { margin: 0 0 8px; }
-        #doc table { border-collapse: collapse; margin: 8px 0; }
-        #doc td, #doc th { border: 1px solid #888; padding: 4px 8px; vertical-align: top; }
-        #doc img { max-width: 100%; height: auto; cursor: pointer; }
-        #doc img.sel { outline: 3px solid #1e88e5; }
-        #msg { padding: 40px; text-align: center; color: #666; }
+        #status { margin-left: auto; color: #9cdcfe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #scroller { flex: 1 1 auto; overflow: auto; }
+        #msg { padding: 40px; text-align: center; color: #eee; }
+
+        /* docx-preview 的頁面外框 */
+        .docx-wrapper { background: #6b6e72 !important; padding: 16px 0 40px !important; }
+        .docx-wrapper > section.docx { box-shadow: 0 2px 10px rgba(0,0,0,.45) !important; margin-bottom: 16px !important; }
+
+        /* 題目區塊：可點選（選取後可按「＋ 作答區」在下方新增） */
+        .byod-block { cursor: pointer; }
+        .byod-block:hover { outline: 1px dashed rgba(30,136,229,.45); outline-offset: 2px; }
+        .byod-block.byod-sel { outline: 2px solid rgba(30,136,229,.8); outline-offset: 2px; }
+
+        /* 作答區 */
+        .byod-answer { display: block; box-sizing: border-box; margin: 6px 0 10px; padding: 6px 10px; min-height: 64px;
+            border: 1.5px dashed #64a8e8; border-radius: 4px; background: #f5faff; color: #111;
+            font-family: Calibri, "Microsoft JhengHei", "Noto Sans CJK TC", sans-serif; font-size: 12pt; line-height: 1.5;
+            text-align: left; outline: none; white-space: pre-wrap; word-wrap: break-word; cursor: text; }
+        .byod-answer:focus { border-style: solid; border-color: #1e88e5; background: #fff; }
+        .byod-answer:empty::before { content: attr(data-placeholder); color: #8a9aab; pointer-events: none; }
+        .byod-answer p { margin: 0 0 4px; }
+        .byod-answer img { max-width: 100%; height: auto; cursor: pointer; }
+        .byod-answer img.sel { outline: 3px solid #1e88e5; }
+        .byod-answer table { border-collapse: collapse; }
+        .byod-answer td, .byod-answer th { border: 1px solid #888; padding: 2px 6px; }
     </style>
 </head>
 <body>
     <div id="bar">
         <button id="save" class="save" title="存檔至桌面（Ctrl+S）">💾 存檔</button>
         <span class="sep"></span>
+        <button id="add" title="在選取的題目 / 段落下方新增作答區（先點一下題目）">＋ 作答區</button>
+        <button id="remove" title="刪除游標所在的作答區">✕ 刪除作答區</button>
+        <span class="sep"></span>
         <button data-cmd="undo" title="復原（Ctrl+Z）">↶</button>
         <button data-cmd="redo" title="重做（Ctrl+Y）">↷</button>
-        <span class="sep"></span>
-        <select id="block" title="段落樣式">
-            <option value="p">內文</option>
-            <option value="h1">標題 1</option>
-            <option value="h2">標題 2</option>
-            <option value="h3">標題 3</option>
-        </select>
         <button data-cmd="bold" title="粗體（Ctrl+B）"><b>B</b></button>
         <button data-cmd="italic" title="斜體（Ctrl+I）"><i>I</i></button>
         <button data-cmd="underline" title="底線（Ctrl+U）"><u>U</u></button>
-        <button data-cmd="insertUnorderedList" title="項目符號">• 清單</button>
-        <button data-cmd="insertOrderedList" title="編號">1. 清單</button>
         <span class="sep"></span>
         <button id="img-small" title="縮小選取的圖片" disabled>圖 −</button>
         <button id="img-big" title="放大選取的圖片" disabled>圖 ＋</button>
-        <span id="status">正在載入題目…</span>
+        <span id="status">正在載入作答卷…</span>
     </div>
-    <div id="scroller">
-        <div id="doc" contenteditable="false" spellcheck="false"
-             data-placeholder="（題目為空白文件）"><div id="msg">正在下載題目 Word 檔…</div></div>
-    </div>
+    <div id="scroller"><div id="doc"><div id="msg">正在下載作答卷…</div></div></div>
 
-    <script src="dbtools/mammoth.browser.min.js"></script>
+    <script src="dbtools/jszip.min.js"></script>
+    <script src="dbtools/docx-preview.min.js"></script>
     <script>
     (function () {
         "use strict";
         var MAX_IMG_WIDTH = 600;        // 匯出 .docx 時圖片寬度上限（px ≈ A4 版心寬）
-        var doc = document.getElementById("doc");
+        var ANCHOR = "byod_b";          // C# 在每個頂層區塊加的書籤名稱（DocxAnswerSheet.AnchorPrefix）
+        var container = document.getElementById("doc");
+        var scroller = document.getElementById("scroller");
         var statusEl = document.getElementById("status");
         var loaded = false;
-        var lastRange = null;           // 文件內最後的游標位置（截圖插入點）
+        var blockEls = [];              // 區塊編號 → 畫面元素
+        var selectedBlock = -1;
+        var lastBox = null;             // 最後有游標的作答區（截圖插入處）
+        var lastRange = null;
         var selectedImg = null;
 
         function bridge() { return window.hostBridge || null; }
         function log(msg) { try { var b = bridge(); if (b && b.log) { b.log(msg); } } catch (e) { } }
-        function setStatus(t) { statusEl.textContent = t; }
+        function setStatus(t) { statusEl.textContent = t; statusEl.title = t; }
 
-        // ── 載入題目 .docx（C# 由 Drive 下載後以 app://local/exam.docx 提供；未完成時 404，持續重試）──
+        // ── 載入：C# 由 Drive 下載後提供 exam.docx（加了區塊書籤）與 exam-blocks.json；未完成時 404，持續重試 ──
         var tries = 0;
         function load() {
             tries++;
-            if (typeof mammoth === "undefined") {
-                document.getElementById("msg").textContent = "找不到 mammoth.js（請執行 Scripts/fetch-dbtools.sh 佈署）。";
+            if (typeof docx === "undefined" || typeof JSZip === "undefined") {
+                document.getElementById("msg").textContent = "找不到 docx-preview（請執行 Scripts/fetch-dbtools.sh 佈署）。";
                 setStatus("載入失敗");
                 return;
             }
-            fetch("exam.docx", { cache: "no-store" }).then(function (r) {
-                if (!r.ok) { throw new Error("HTTP " + r.status); }
-                return r.arrayBuffer();
-            }).then(function (buf) {
-                return mammoth.convertToHtml({ arrayBuffer: buf });
-            }).then(function (result) {
-                doc.innerHTML = result.value || "<p><br></p>";
-                doc.querySelectorAll("img").forEach(function (img) { img.removeAttribute("alt"); });
-                freezeNumbering(doc);
-                doc.setAttribute("contenteditable", "true");
-                loaded = true;
-                setStatus("題目已載入，可直接作答");
-                log("題目 Word 檔已載入。");
-                pushChange();
-            }).catch(function () {
+            Promise.all([
+                fetch("exam.docx", { cache: "no-store" }).then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.blob(); }),
+                fetch("exam-blocks.json", { cache: "no-store" }).then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
+            ]).then(function (res) {
+                var blob = res[0], info = res[1];
+                container.innerHTML = "";
+                return docx.renderAsync(blob, container, null, {
+                    className: "docx", inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true,
+                    renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true,
+                    useBase64URL: true, experimental: false
+                }).then(function () { setup(info); });
+            }).catch(function (e) {
                 var el = document.getElementById("msg");
-                if (el) { el.textContent = "正在下載題目 Word 檔…（" + tries + "）"; }
-                if (tries === 60) { setStatus("題目載入失敗，請通知監考人員"); log("題目 Word 檔 60 秒內未載入。"); }
+                if (el) { el.textContent = "正在下載作答卷…（" + tries + "）"; }
+                if (tries === 60) { setStatus("作答卷載入失敗，請通知監考人員"); log("作答卷 60 秒內未載入：" + e); }
                 setTimeout(load, tries < 60 ? 1000 : 5000);
             });
         }
         load();
 
-        // ── 題號固定成文字 ──
-        // Word 的自動編號轉成 HTML 後是 <ol>：被表格隔開的同一份清單會從 1 重新編號，
-        // 學生在題目後按 Enter 作答也會多出題號、後面的題號全部跳號。
-        // 載入時把題號改成固定文字「1. 」：中間只隔表格 / 空段落的清單接續編號，隔著一般文字則重新從 1 開始。
-        function isBlank(el) {
-            return el.tagName === "P" && !el.textContent.trim() && !el.querySelector("img");
-        }
-        function freezeList(list, start, depth) {
-            var n = start;
-            Array.prototype.slice.call(list.children).forEach(function (li) {
-                if (li.tagName !== "LI") { return; }
-                // 巢狀清單：(1) (2) …，放在題目段落之後
-                var nested = Array.prototype.slice.call(li.querySelectorAll(":scope > ol, :scope > ul"));
-                nested.forEach(function (sub) { li.removeChild(sub); });
-                var p = document.createElement("p");
-                var label = list.tagName === "OL" ? (depth ? "(" + n + ") " : n + ". ") : "• ";
-                if (depth) { p.style.marginLeft = (depth * 24) + "px"; }
-                p.appendChild(document.createTextNode(label));
-                while (li.firstChild) {
-                    var c = li.firstChild;
-                    // <li><p>…</p></li>：把段落內容攤平到同一段
-                    if (c.nodeType === 1 && c.tagName === "P") {
-                        while (c.firstChild) { p.appendChild(c.firstChild); }
-                        li.removeChild(c);
-                    } else {
-                        p.appendChild(c);
-                    }
-                }
-                list.parentNode.insertBefore(p, list);
-                nested.forEach(function (sub) {
-                    var holder = document.createElement("div");
-                    list.parentNode.insertBefore(holder, list);
-                    holder.appendChild(sub);
-                    freezeList(sub, 1, depth + 1);
-                    while (holder.firstChild) { list.parentNode.insertBefore(holder.firstChild, holder); }
-                    holder.parentNode.removeChild(holder);
-                });
-                n++;
-            });
-            list.parentNode.removeChild(list);
-            return n;
-        }
-        function freezeNumbering(root) {
-            var next = 1, continuing = false;
-            Array.prototype.slice.call(root.children).forEach(function (el) {
-                if (el.tagName === "OL") {
-                    next = freezeList(el, continuing ? next : 1, 0);
-                    continuing = true;
-                } else if (el.tagName === "UL") {
-                    freezeList(el, 1, 0);
-                } else if (el.tagName !== "TABLE" && !isBlank(el)) {
-                    continuing = false;   // 中間有一般文字 → 下一份清單重新編號
-                }
-            });
+        // 書籤所在的「頂層區塊」：往上找到 docx-preview 頁面內容（article）的直接子元素
+        function blockOf(anchor) {
+            var el = anchor;
+            while (el && el.parentElement && el.parentElement.tagName !== "ARTICLE") { el = el.parentElement; }
+            return el && el.parentElement ? el : (anchor.closest("p, table") || null);
         }
 
-        // ── 工具列 ──
-        // mousedown 時取消預設，避免按鈕搶走文件裡的選取範圍
+        function setup(info) {
+            blockEls = info.map(function (b) {
+                var a = document.getElementById(ANCHOR + b.index);
+                var el = a ? blockOf(a) : null;
+                if (el) {
+                    el.classList.add("byod-block");
+                    el.setAttribute("data-block", b.index);
+                }
+                return el;
+            });
+
+            // 自動放作答區：每個題號段落（連同緊接的表格）之後；姓名 / 學號欄位之後
+            var anchors = [];
+            for (var i = 0; i < info.length; i++) {
+                var b = info[i];
+                if (b.kind === "p" && b.numbered && b.text) {
+                    var end = i;
+                    while (end + 1 < info.length && info[end + 1].kind === "table") { end++; }
+                    anchors.push({ block: end, hint: "在這裡作答（SQL 與截圖）" });
+                    i = end;
+                } else if (b.kind === "p" && /(姓名|學號|座號|Your\s*Name|Student\s*ID)/i.test(b.text)) {
+                    anchors.push({ block: i, hint: "在這裡填寫姓名、學號" });
+                }
+            }
+            if (!anchors.length && info.length) {
+                anchors.push({ block: info.length - 1, hint: "在這裡作答（也可以點選題目後按「＋ 作答區」新增）" });
+            }
+            anchors.forEach(function (a) { createBox(a.block, a.hint); });
+
+            loaded = true;
+            fitWidth();
+            setStatus("作答卷已載入：在藍色框內作答；點選題目後可按「＋ 作答區」新增");
+            log("作答卷已載入（" + info.length + " 個區塊，" + anchors.length + " 個作答區）。");
+            pushChange();
+        }
+
+        // 畫面比頁面窄時縮小顯示（小筆電），避免左右捲動
+        function fitWidth() {
+            var wrapper = container.querySelector(".docx-wrapper");
+            var page = container.querySelector("section.docx");
+            if (!wrapper || !page) { return; }
+            wrapper.style.zoom = "";
+            var need = page.offsetWidth + 32;
+            var avail = scroller.clientWidth;
+            if (need > avail) { wrapper.style.zoom = String(Math.max(0.5, avail / need)); }
+        }
+        window.addEventListener("resize", fitWidth);
+
+        // ── 作答區 ──
+        function createBox(block, hint) {
+            var after = blockEls[block];
+            if (!after) { return null; }
+            // 同一區塊已有作答區 → 接在最後一個後面
+            var next = after.nextElementSibling;
+            while (next && next.classList.contains("byod-answer") && next.getAttribute("data-block") === String(block)) {
+                after = next;
+                next = next.nextElementSibling;
+            }
+            var box = document.createElement("div");
+            box.className = "byod-answer";
+            box.setAttribute("contenteditable", "true");
+            box.setAttribute("spellcheck", "false");
+            box.setAttribute("data-block", block);
+            box.setAttribute("data-placeholder", hint || "在這裡作答");
+            after.insertAdjacentElement("afterend", box);
+            return box;
+        }
+        function boxOf(node) {
+            var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+            return el ? el.closest(".byod-answer") : null;
+        }
+        function selectBlock(i) {
+            if (selectedBlock >= 0 && blockEls[selectedBlock]) { blockEls[selectedBlock].classList.remove("byod-sel"); }
+            selectedBlock = i;
+            if (i >= 0 && blockEls[i]) { blockEls[i].classList.add("byod-sel"); }
+        }
+
+        container.addEventListener("click", function (e) {
+            var box = boxOf(e.target);
+            if (box) {
+                selectImg(e.target.tagName === "IMG" ? e.target : null);
+                return;
+            }
+            selectImg(null);
+            var block = e.target.closest && e.target.closest(".byod-block");
+            if (block) {
+                selectBlock(parseInt(block.getAttribute("data-block"), 10));
+                setStatus("已選取段落：按「＋ 作答區」可在下方新增作答區");
+            }
+        });
+        container.addEventListener("focusin", function (e) {
+            var box = boxOf(e.target);
+            if (box) { lastBox = box; selectBlock(-1); }
+        });
+
+        document.getElementById("add").addEventListener("click", function () {
+            if (!loaded) { return; }
+            var block = selectedBlock >= 0 ? selectedBlock : (lastBox ? parseInt(lastBox.getAttribute("data-block"), 10) : -1);
+            if (block < 0) { setStatus("請先點一下要作答的題目，再按「＋ 作答區」"); return; }
+            var box = createBox(block, "在這裡作答");
+            if (box) { box.focus(); lastBox = box; pushChangeSoon(); }
+        });
+        var removeArmed = null;
+        document.getElementById("remove").addEventListener("click", function () {
+            var box = lastBox && container.contains(lastBox) ? lastBox : null;
+            if (!box) { setStatus("請先點一下要刪除的作答區"); return; }
+            var hasContent = box.textContent.trim() || box.querySelector("img");
+            if (hasContent && removeArmed !== box) {
+                removeArmed = box;
+                setStatus("這個作答區有內容，再按一次「✕ 刪除作答區」確認刪除");
+                setTimeout(function () { if (removeArmed === box) { removeArmed = null; } }, 4000);
+                return;
+            }
+            removeArmed = null;
+            box.parentNode.removeChild(box);
+            lastBox = null;
+            setStatus("已刪除作答區");
+            pushChangeSoon();
+        });
+
+        // ── 工具列（只作用在作答區）──
+        // mousedown 時取消預設，避免按鈕搶走作答區裡的選取範圍
         document.getElementById("bar").addEventListener("mousedown", function (e) {
             if (e.target.closest("button")) { e.preventDefault(); }
         });
         document.querySelectorAll("#bar button[data-cmd]").forEach(function (btn) {
             btn.addEventListener("click", function () {
-                if (!loaded) { return; }
-                doc.focus();
+                if (!loaded || !boxOf(document.activeElement)) { return; }
                 document.execCommand(btn.getAttribute("data-cmd"), false, null);
                 pushChangeSoon();
             });
-        });
-        document.getElementById("block").addEventListener("change", function (e) {
-            if (!loaded) { return; }
-            restoreRange();
-            document.execCommand("formatBlock", false, e.target.value);
-            pushChangeSoon();
         });
 
         // ── 游標追蹤：右側截圖會插入這裡 ──
         document.addEventListener("selectionchange", function () {
             var sel = window.getSelection();
-            if (sel && sel.rangeCount && doc.contains(sel.anchorNode)) {
+            if (sel && sel.rangeCount && boxOf(sel.anchorNode)) {
                 lastRange = sel.getRangeAt(0).cloneRange();
+                lastBox = boxOf(sel.anchorNode);
             }
         });
-        function restoreRange() {
-            doc.focus();
+        function placeCaret(box) {
+            box.focus();
             var sel = window.getSelection();
-            if (lastRange && doc.contains(lastRange.startContainer)) {
+            if (lastRange && box.contains(lastRange.startContainer)) {
                 sel.removeAllRanges();
                 sel.addRange(lastRange);
             } else {
                 var r = document.createRange();
-                r.selectNodeContents(doc);
+                r.selectNodeContents(box);
                 r.collapse(false);
                 sel.removeAllRanges();
                 sel.addRange(r);
@@ -220,12 +291,9 @@
             sel.removeAllRanges();
             sel.addRange(r);
         }
-        doc.addEventListener("click", function (e) {
-            selectImg(e.target.tagName === "IMG" ? e.target : null);
-        });
-        doc.addEventListener("keydown", function () { if (selectedImg) { selectImg(null); } });
+        container.addEventListener("keydown", function () { if (selectedImg) { selectImg(null); } });
         function resizeImg(factor) {
-            if (!selectedImg || !doc.contains(selectedImg)) { selectImg(null); return; }
+            if (!selectedImg || !container.contains(selectedImg)) { selectImg(null); return; }
             var w = selectedImg.width || selectedImg.naturalWidth;
             w = Math.round(Math.max(60, Math.min(MAX_IMG_WIDTH, w * factor)));
             selectedImg.setAttribute("width", w);
@@ -235,31 +303,50 @@
         document.getElementById("img-small").addEventListener("click", function () { resizeImg(0.8); });
         document.getElementById("img-big").addEventListener("click", function () { resizeImg(1.25); });
 
-        // ── 截圖插入（由 C# 呼叫）──
+        // 游標前（同一作答區內）是否還有同一行的內容（文字或圖片）
+        function endsMidLine(box, range) {
+            var r = document.createRange();
+            r.selectNodeContents(box);
+            r.setEnd(range.startContainer, range.startOffset);
+            var last = r.cloneContents().lastChild;
+            while (last && last.nodeType === 1 && last.tagName !== "BR" && last.tagName !== "IMG" && last.lastChild) { last = last.lastChild; }
+            if (!last) { return false; }
+            if (last.nodeType === 3) { return last.nodeValue.length > 0 && !/\n$/.test(last.nodeValue); }
+            return last.tagName === "IMG";
+        }
+
+        // ── 截圖插入（由 C# 呼叫）：插到最後有游標的作答區；沒有的話插到選取題目下方的新作答區 ──
         window.__insertImage = function (dataUrl, width) {
-            if (!loaded) { setStatus("題目尚未載入，無法插入截圖"); return; }
+            if (!loaded) { setStatus("作答卷尚未載入，無法插入截圖"); return; }
             if (typeof dataUrl !== "string" || dataUrl.indexOf("data:image/png;base64,") !== 0) { return; }
+            var box = lastBox && container.contains(lastBox) ? lastBox : null;
+            if (!box && selectedBlock >= 0) { box = createBox(selectedBlock, "在這裡作答"); }
+            if (!box) { setStatus("請先點一下要放截圖的作答區（藍色框），再按截圖"); return; }
             var w = Math.max(50, Math.min(MAX_IMG_WIDTH, width | 0));
-            restoreRange();
+            placeCaret(box);
             var sel = window.getSelection();
-            if (sel.rangeCount) { sel.getRangeAt(0).collapse(false); }
-            // 用 insertHTML 插入：可用 Ctrl+Z 復原
-            var html = '<img src="' + dataUrl + '" width="' + w + '"><br>';
+            var before = false;
+            if (sel.rangeCount) {
+                var range = sel.getRangeAt(0);
+                range.collapse(false);
+                before = endsMidLine(box, range);
+            }
+            // 用 insertHTML 插入：可用 Ctrl+Z 復原；游標前面還有同一行的文字時先換行，讓截圖自成一行
+            var html = (before ? "<br>" : "") + '<img src="' + dataUrl + '" width="' + w + '"><br>';
             if (!document.execCommand("insertHTML", false, html)) {
                 var img = document.createElement("img");
                 img.src = dataUrl;
                 img.setAttribute("width", w);
-                var range = sel.rangeCount ? sel.getRangeAt(0) : null;
-                if (range) { range.insertNode(img); } else { doc.appendChild(img); }
+                box.appendChild(img);
             }
+            lastBox = box;
             setStatus("已插入截圖");
             pushChangeSoon();
         };
 
-        // ── 貼上：只接受 App 內複製的內容（外部內容已由 C# 注入的腳本擋下）。
-        //    來自 SQL 執行區或文件本身的 HTML 會清掉樣式（深色背景 / 字色）後再貼上。
-        var KEEP = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1, H1: 1, H2: 1, H3: 1,
-            TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, IMG: 1, SUB: 1, SUP: 1, PRE: 1 };
+        // ── 貼上：只接受 App 內複製的內容（外部內容已由 C# 注入的腳本擋下）；只能貼進作答區，並清掉樣式 ──
+        var KEEP = { P: 1, BR: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, UL: 1, OL: 1, LI: 1,
+            TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, IMG: 1, SUB: 1, SUP: 1 };
         function sanitize(node, out) {
             node.childNodes.forEach(function (n) {
                 if (n.nodeType === 3) { out.appendChild(document.createTextNode(n.nodeValue)); return; }
@@ -267,9 +354,12 @@
                 var tag = n.tagName;
                 if (tag === "SCRIPT" || tag === "STYLE" || tag === "META" || tag === "TITLE") { return; }
                 if (!KEEP[tag]) {
-                    // DIV 等區塊元素以段落保留換行，其他行內元素只保留內容
-                    if (tag === "DIV") { var p = document.createElement("p"); sanitize(n, p); out.appendChild(p); }
-                    else { sanitize(n, out); }
+                    // DIV / 標題 / PRE 等區塊以段落保留換行，其他行內元素只保留內容
+                    if (/^(DIV|H[1-6]|PRE|SECTION|ARTICLE)$/.test(tag)) {
+                        var p = document.createElement("p"); sanitize(n, p); out.appendChild(p);
+                    } else {
+                        sanitize(n, out);
+                    }
                     return;
                 }
                 var el = document.createElement(tag);
@@ -286,48 +376,68 @@
             });
             return out;
         }
-        doc.addEventListener("paste", function (e) {
+        document.addEventListener("paste", function (e) {
             if (!loaded || !e.clipboardData) { return; }
+            e.preventDefault();
+            if (!boxOf(e.target) && !boxOf(document.activeElement)) { setStatus("只能貼在作答區（藍色框）裡"); return; }
             var html = e.clipboardData.getData("text/html");
             var text = e.clipboardData.getData("text/plain");
-            e.preventDefault();
             if (html) {
                 var tmp = document.createElement("div");
                 tmp.innerHTML = html;
-                var clean = sanitize(tmp, document.createElement("div"));
-                document.execCommand("insertHTML", false, clean.innerHTML);
+                document.execCommand("insertHTML", false, sanitize(tmp, document.createElement("div")).innerHTML);
             } else if (text) {
                 document.execCommand("insertText", false, text);
             }
             pushChangeSoon();
         });
 
-        // ── 拖放：只允許文件內部拖曳（擋掉從桌面 / 其他程式拖入檔案或文字）──
+        // ── 拖放：只允許作答區內部拖曳（擋掉從桌面 / 其他程式拖入檔案或文字）──
         var internalDrag = false;
-        doc.addEventListener("dragstart", function () { internalDrag = true; });
+        container.addEventListener("dragstart", function (e) { internalDrag = !!boxOf(e.target); if (!internalDrag) { e.preventDefault(); } });
         document.addEventListener("dragend", function () { internalDrag = false; });
         ["dragover", "drop"].forEach(function (t) {
             document.addEventListener(t, function (e) {
-                if (!internalDrag) {
+                if (!internalDrag || !boxOf(e.target)) {
                     e.preventDefault();
-                    if (t === "drop") { log("擋下外部拖放。"); }
+                    if (t === "drop" && !internalDrag) { log("擋下外部拖放。"); }
                 }
             }, true);
         });
 
-        // ── 匯出：圖片寬度上限、表格框線（轉 .docx 時保留）──
-        function exportHtml() {
-            var clone = doc.cloneNode(true);
-            clone.querySelectorAll("img").forEach(function (img, i) {
-                img.classList.remove("sel");
-                if (!img.getAttribute("class")) { img.removeAttribute("class"); }
-                var live = doc.querySelectorAll("img")[i];
-                var w = parseInt(img.getAttribute("width"), 10) || (live && (live.width || live.naturalWidth)) || MAX_IMG_WIDTH;
-                img.setAttribute("width", Math.min(w, MAX_IMG_WIDTH));
-                img.removeAttribute("height");
+        // ── 匯出：作答區依文件順序 → [{block, html}]；圖片寬度上限、表格框線 ──
+        function exportAnswers() {
+            var list = [];
+            container.querySelectorAll(".byod-answer").forEach(function (box) {
+                if (!box.textContent.trim() && !box.querySelector("img")) { return; }
+                var clone = box.cloneNode(true);
+                var live = box.querySelectorAll("img");
+                clone.querySelectorAll("img").forEach(function (img, i) {
+                    var w = parseInt(img.getAttribute("width"), 10) || (live[i] && (live[i].width || live[i].naturalWidth)) || MAX_IMG_WIDTH;
+                    img.removeAttribute("class");
+                    img.removeAttribute("height");
+                    img.setAttribute("width", Math.min(w, MAX_IMG_WIDTH));
+                });
+                clone.querySelectorAll("table").forEach(function (t) { t.setAttribute("border", "1"); });
+                // 作答區是 white-space: pre-wrap：只把「文字」裡的換行轉成 <br>、連續空白轉成不換行空白，
+                // SQL 的縮排與換行才會保留到 Word（不動標籤之間的空白，避免多出空行）
+                var walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+                var texts = [];
+                while (walker.nextNode()) { texts.push(walker.currentNode); }
+                texts.forEach(function (node) {
+                    var value = node.nodeValue.replace(/\r/g, "").replace(/ {2,}/g, function (m) { return m.replace(/ /g, " "); });
+                    if (value.indexOf("\n") < 0) { node.nodeValue = value; return; }
+                    var parts = value.split("\n");
+                    var frag = document.createDocumentFragment();
+                    parts.forEach(function (part, i) {
+                        if (i > 0) { frag.appendChild(document.createElement("br")); }
+                        if (part) { frag.appendChild(document.createTextNode(part)); }
+                    });
+                    node.parentNode.replaceChild(frag, node);
+                });
+                list.push({ block: parseInt(box.getAttribute("data-block"), 10), html: clone.innerHTML });
             });
-            clone.querySelectorAll("table").forEach(function (t) { t.setAttribute("border", "1"); });
-            return clone.innerHTML;
+            return JSON.stringify(list);
         }
 
         // ── 自動同步給 C#（繳交逾時 / 當機時的備份）──
@@ -335,29 +445,26 @@
         function pushChange() {
             timer = null;
             if (!loaded) { return; }
-            try { var b = bridge(); if (b && b.docChanged) { b.docChanged(exportHtml()); } } catch (e) { }
-            var now = new Date();
-            setStatus("已自動備份 " + ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2) +
-                ":" + ("0" + now.getSeconds()).slice(-2));
+            try { var b = bridge(); if (b && b.docChanged) { b.docChanged(exportAnswers()); } } catch (e) { }
         }
         function pushChangeSoon() {
             if (timer) { clearTimeout(timer); }
             timer = setTimeout(pushChange, 4000);
         }
-        doc.addEventListener("input", pushChangeSoon);
+        container.addEventListener("input", pushChangeSoon);
 
-        // ── 手動存檔：轉成 .docx 存到桌面（與結束時相同的位置與檔名），存完留在畫面上繼續作答 ──
+        // ── 手動存檔：作答插進原始 docx 存到桌面（與結束時相同的位置與檔名），存完留在畫面上繼續作答 ──
         var saveBtn = document.getElementById("save");
         var saving = false;
         function save() {
-            if (!loaded) { setStatus("題目尚未載入，無法存檔"); return; }
+            if (!loaded) { setStatus("作答卷尚未載入，無法存檔"); return; }
             if (saving) { return; }
             var b = bridge();
             if (!b || !b.saveDoc) { setStatus("存檔功能無法使用，請通知監考人員"); return; }
             saving = true;
             saveBtn.disabled = true;
             setStatus("存檔中…");
-            try { b.saveDoc(exportHtml()); } catch (e) { saving = false; saveBtn.disabled = false; setStatus("存檔失敗"); }
+            try { b.saveDoc(exportAnswers()); } catch (e) { saving = false; saveBtn.disabled = false; setStatus("存檔失敗"); }
         }
         saveBtn.addEventListener("click", save);
         document.addEventListener("keydown", function (e) {
@@ -376,7 +483,7 @@
         };
 
         window.__submitDoc = function () {
-            try { var b = bridge(); if (b && b.submitDoc) { b.submitDoc(loaded ? exportHtml() : ""); } } catch (e) { }
+            try { var b = bridge(); if (b && b.submitDoc) { b.submitDoc(loaded ? exportAnswers() : ""); } } catch (e) { }
         };
     })();
     </script>

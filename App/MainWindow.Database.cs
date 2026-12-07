@@ -1,7 +1,9 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
@@ -13,9 +15,10 @@ namespace ByodKioskBrowser;
 
 /// <summary>
 /// 資料庫模式（BYOD_MODE=db）：
-/// 左側 docx.html 編輯 Drive 上的 Word 題目檔；右側 sql.html 是 MySQL 執行區，
+/// 左側 docx.html 原樣顯示 Drive 上的 Word 作答卷，學生在作答區作答（題目不能改）；右側 sql.html 是 MySQL 執行區，
 /// SQL 交給內附的 MySQL 8.0（MySqlService）執行，題目資料為同一個 Drive 資料夾裡的 .sql 匯出檔。
-/// 截圖（右）→ 插入文件游標處（左）；結束時把文件轉成 .docx 存到本場資料夾、log 資料夾與桌面。
+/// 截圖（右）→ 插入作答區（左）；存檔 / 結束時把作答插進老師的原始 docx（DocxAnswerSheet），
+/// 存到本場資料夾、log 資料夾與桌面。文件頁與 C# 之間傳的是作答 JSON：[{block, html}, …]。
 /// </summary>
 public partial class MainWindow
 {
@@ -27,7 +30,9 @@ public partial class MainWindow
     private int _reimporting;
 
     private string SqlHistoryPath => Path.Combine(_sessionFolder, "sql_history.sql");
-    private string DocAutosavePath => Path.Combine(_sessionFolder, "作答_自動備份.html");
+    private string DocAutosavePath => Path.Combine(_sessionFolder, "作答_自動備份.json");
+    // 老師的原始 docx（未加書籤）：繳交時把作答插進這份
+    private volatile byte[]? _docOriginalBytes;
 
     private void WireDatabaseBridges()
     {
@@ -120,7 +125,17 @@ public partial class MainWindow
         _ = Task.Run(() => DownloadWithRetryAsync(source, DriveService.Docx, file =>
         {
             _docOriginalName = file.OriginalName;
-            LocalAssetSchemeHandlerFactory.SetCachedFile("exam.docx", file.Path);
+            var original = File.ReadAllBytes(file.Path);
+            // 加上區塊書籤的副本給頁面原樣顯示；區塊清單讓頁面自動在題目下方放作答區
+            var (anchored, blocksJson) = DocxAnswerSheet.Prepare(original);
+            var anchoredPath = file.Path[..^".docx".Length] + "_view.docx";
+            var blocksPath = file.Path[..^".docx".Length] + "_blocks.json";
+            File.WriteAllBytes(anchoredPath, anchored);
+            File.WriteAllText(blocksPath, blocksJson);
+            _docOriginalBytes = original;
+            LocalAssetSchemeHandlerFactory.SetCachedFile("exam-original.docx", file.Path);   // 只登記以便結束時刪除
+            LocalAssetSchemeHandlerFactory.SetCachedFile("exam-blocks.json", blocksPath);
+            LocalAssetSchemeHandlerFactory.SetCachedFile("exam.docx", anchoredPath);
         }));
 
         // MySQL 啟動 + 題目 .sql 下載 → 匯入
@@ -317,11 +332,11 @@ public partial class MainWindow
     {
         var fileName = OutputDocxName();
 
-        // 原始 HTML 一定先留一份：轉檔失敗時監考人員仍可救回作答
+        // 作答 JSON 一定先留一份：轉檔失敗時監考人員仍可救回作答
         try
         {
             Directory.CreateDirectory(Path.Combine(_sessionFolder, "files"));
-            await File.WriteAllTextAsync(Path.Combine(_sessionFolder, "files", "作答.html"), html);
+            await File.WriteAllTextAsync(Path.Combine(_sessionFolder, "files", "作答.json"), html);
         }
         catch { }
 
@@ -333,11 +348,12 @@ public partial class MainWindow
                 if (File.Exists(SqlHistoryPath))
                     File.Copy(SqlHistoryPath, Path.Combine(_logCodeFolder, "sql_history.sql"), overwrite: true);
             }
-            await File.WriteAllTextAsync(Path.Combine(_logCodeFolder, "作答.html"), html);
+            await File.WriteAllTextAsync(Path.Combine(_logCodeFolder, "作答.json"), html);
         }
         catch { }
 
-        if (string.IsNullOrWhiteSpace(html))
+        var original = _docOriginalBytes;
+        if (string.IsNullOrWhiteSpace(html) || original == null)
         {
             // 文件從未載入（題目下載失敗）：不寫桌面，避免覆蓋同一天先前存好的作答
             _detector.Record(CheatingEventType.Info, "文件尚未載入，未產生 .docx。");
@@ -347,7 +363,9 @@ public partial class MainWindow
         byte[] docx;
         try
         {
-            docx = await DocxExporter.ConvertAsync(html);
+            var answers = JsonSerializer.Deserialize<List<DocxAnswerSheet.Answer>>(html,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new List<DocxAnswerSheet.Answer>();
+            docx = await DocxAnswerSheet.InsertAnswersAsync(original, answers);
         }
         catch (Exception ex)
         {

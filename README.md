@@ -52,7 +52,7 @@ BYOD/
 │   └── Assets/webapp/                # 本地 Monaco 網頁層
 │       ├── index.html / app.js / styles.css
 │       ├── docx.html / sql.html       # 資料庫模式：左 Word 題目編輯、右 SQL 執行區
-│       ├── dbtools/                   # ← mammoth.js（fetch-dbtools.sh 下載）
+│       ├── dbtools/                   # ← docx-preview / jszip（fetch-dbtools.sh 下載）
 │       └── vs/                        # ← 需放入 Monaco min/vs（見下方）
 ├── Core/                             # 可攜邏輯層（net8.0，無 UI）
 │   ├── Interfaces/ Models/ Services/  # 白名單、事件偵測、模型
@@ -66,7 +66,7 @@ BYOD/
     ├── install-linux-deps.sh          # 安裝 CEF 系統函式庫 + g++
     ├── install-shortcut.sh            # 建立桌面 EXAM 圖示
     ├── fetch-monaco.sh                # 下載並佈署 Monaco
-    ├── fetch-dbtools.sh               # 下載並佈署 mammoth.js（資料庫模式）
+    ├── fetch-dbtools.sh               # 下載並佈署 docx-preview / jszip（資料庫模式）
     └── fetch-mysql.sh                 # 打包 MySQL 8.0 免安裝版（CI 用：fetch-mysql.sh <win|linux> publish）
 ```
 
@@ -162,12 +162,12 @@ dotnet test  tests/ByodKioskBrowser.Tests/ByodKioskBrowser.Tests.csproj   # 邏�
   - `lower_case_table_names=1`：Windows / Linux 表名都不分大小寫（`CUSTOMER` 與 `customer` 相同）。
   - Windows 版附帶 VC++ 執行期 DLL（app-local），考試機不需安裝；Linux 需要 `libaio` / `libnuma`（`install-linux-deps.sh` 會裝）。
 - **執行區**：以 `;` 結尾按 Enter 執行，Shift+Enter 換行，↑ / ↓ 叫出先前的指令；支援 `DELIMITER`。輸出格式比照 mysql 命令列（`Query OK, 1 row affected`、`ERROR 1146 (42S02): …`）。查詢超過 60 秒自動中止，也可按「■ 停止」。
-- **截圖**：點選一筆結果（或滑鼠移上去按「📷 截圖」），把 SQL 與結果畫成圖片，插入左側文件的游標處（寬度上限 600px）。在文件中點選圖片可刪除或縮放。
+- **截圖**：點選一筆結果（或滑鼠移上去按「📷 截圖」），把 SQL 與結果畫成圖片，插入左側最後點選的作答區（寬度上限 600px）。在文件中點選圖片可刪除或縮放。
 - **重新匯入**：刪除所有資料庫並重新匯入題目 `.sql`（MySQL 若被弄停會重新啟動）。
 - **複製貼上**：左右兩邊互相複製貼上；外部剪貼簿、拖放一律封鎖。
 - **存檔 / 繳交**：左側「💾 存檔」（Ctrl+S）或「結束並退出」→ 文件轉成 `.docx`，存到桌面 `資料庫_<日期>/<題目檔名>_作答.docx`，再用 Moodle 上傳。SHA-256 記在 `events.json`。
-- **紀錄**：本場資料夾另有 `sql_history.sql`（每段執行過的 SQL 與結果摘要，即時寫入）與 `作答_自動備份.html`（當機時可救回作答）。
-- **格式**：題目 docx 以 mammoth.js 轉換，保留標題、粗斜體、清單、表格、圖片；題號固定成文字（作答時不會跳號）。字型、顏色、對齊、頁首頁尾不保留。
+- **紀錄**：本場資料夾另有 `sql_history.sql`（每段執行過的 SQL 與結果摘要，即時寫入）與 `作答_自動備份.json`（當機時可救回作答）。
+- **格式（原檔不動，只插入答案）**：左側以 docx-preview 照 Word 原樣顯示題目（字型、題號、表格、頁首頁尾），題目不能修改；作答寫在藍色虛線的「作答區」。每個自動編號題目下方（後面接表格時放在表格之後）與姓名／學號欄位下方會自動放作答區，也可點選段落按「＋ 作答區」自行增加。存檔時把作答內容插進老師的**原始** docx 對應位置，題目部分與原檔完全相同。
 - **驗證解答**：`ByodKioskBrowser --mysql-selftest 題目.sql 解答.sql`（解答以 `-- # 題號` 分段）會在內附 MySQL 上逐題執行並印出結果。
 
 ## 操作說明
