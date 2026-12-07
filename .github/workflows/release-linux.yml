@@ -2,9 +2,8 @@ name: Release (Linux x64)
 
 # 每次推到 main 自動建好 Linux 考試機成品，放到 Release「linux-latest」。
 # 考試機的 setup-exam.sh 直接下載這個成品，不必安裝 .NET SDK、不必抓 NuGet、不必建置。
+# Linux 版已停止維護（2026-12-07）：不再隨 push 自動執行，需要時到 Actions 手動觸發
 on:
-  push:
-    branches: ["main"]
   workflow_dispatch:
 
 permissions:

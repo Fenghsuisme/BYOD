@@ -4,10 +4,8 @@ name: Smoke test (Ubuntu versions)
 # install-linux-deps.sh → fetch-release.sh → 以虛擬螢幕（Xvfb）啟動考試程式 30 秒。
 # 驗證系統函式庫、CEF 啟動、g++ 編譯在該版本可用；截圖存成 artifact。
 # 無法驗證 GNOME / Wayland / 輸入法，那些仍須實機確認。
+# Linux 版已停止維護（2026-12-07）：不再隨 push 自動執行，需要時到 Actions 手動觸發
 on:
-  workflow_run:
-    workflows: ["Release (Linux x64)"]
-    types: [completed]
   workflow_dispatch:
 
 jobs:

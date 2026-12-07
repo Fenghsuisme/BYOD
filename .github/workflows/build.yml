@@ -1,10 +1,8 @@
 name: Build (Linux)
 
 # 驗證編譯與單元測試（考試機成品由 release-linux.yml 產出）。
+# Linux 版已停止維護（2026-12-07）：不再隨 push 自動執行，需要時到 Actions 手動觸發
 on:
-  push:
-    branches: ["**"]
-  pull_request:
   workflow_dispatch:
 
 jobs:
